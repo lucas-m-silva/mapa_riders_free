@@ -1,0 +1,571 @@
+import * as ImagePicker from 'expo-image-picker';
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import {
+  Bell,
+  Bike,
+  Camera,
+  Eye,
+  Image as ImageIcon,
+  LogOut,
+  Pencil,
+  Phone,
+  Save,
+  Trash2,
+  User,
+  X,
+} from 'lucide-react-native';
+import { BikeSelector } from '../../components/BikeSelector';
+import { useApp } from '../../contexts/AppContext';
+import { formatRiderLabel } from '../../types/models';
+
+export default function SettingsScreen() {
+  const {
+    currentUser,
+    presentationMode,
+    setPresentationMode,
+    notificationPrefs,
+    updateNotificationPrefs,
+    sendTestNotification,
+    signOut,
+    colors,
+    updateContactInfo,
+    updateAvatar,
+    updateCoverPhoto,
+  } = useApp();
+
+  const [phone, setPhone] = useState(currentUser?.phone ?? '');
+  const [bikeBrand, setBikeBrand] = useState(currentUser?.bike_brand ?? '');
+  const [bikeModel, setBikeModel] = useState(currentUser?.bike_model ?? '');
+  const [bikeCc, setBikeCc] = useState<number | null>(currentUser?.bike_cc ?? null);
+  const [saving, setSaving] = useState(false);
+  const [uploadingTarget, setUploadingTarget] = useState<'avatar' | 'cover' | null>(null);
+  const [photoMenuTarget, setPhotoMenuTarget] = useState<'avatar' | 'cover' | null>(null);
+
+  const showAlert = (title: string, msg: string) => {
+    if (Platform.OS === 'web') window.alert(`${title}: ${msg}`);
+    else Alert.alert(title, msg);
+  };
+
+  const pickImage = async (source: 'camera' | 'gallery') => {
+    const target = photoMenuTarget;
+    setPhotoMenuTarget(null);
+    if (!target) return;
+
+    try {
+      if (source === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          showAlert('Permissão negada', 'Libere o acesso à câmera para tirar uma foto.');
+          return;
+        }
+      } else {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          showAlert('Permissão negada', 'Libere o acesso à galeria para escolher uma foto.');
+          return;
+        }
+      }
+
+      const isAvatar = target === 'avatar';
+      const result =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: isAvatar ? [1, 1] : [16, 9],
+              quality: isAvatar ? 0.5 : 0.55,
+            })
+          : await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              allowsEditing: true,
+              aspect: isAvatar ? [1, 1] : [16, 9],
+              quality: isAvatar ? 0.5 : 0.55,
+            });
+
+      if (result.canceled || !result.assets?.[0]) return;
+
+      const asset = result.assets[0];
+      setUploadingTarget(target);
+      if (isAvatar) {
+        await updateAvatar(asset.uri, asset.mimeType ?? 'image/jpeg');
+      } else {
+        await updateCoverPhoto(asset.uri, asset.mimeType ?? 'image/jpeg');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Erro ao atualizar foto.';
+      showAlert('Erro', msg);
+    } finally {
+      setUploadingTarget(null);
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    const target = photoMenuTarget;
+    setPhotoMenuTarget(null);
+    if (!target) return;
+
+    setUploadingTarget(target);
+    try {
+      if (target === 'avatar') await updateAvatar(null);
+      else await updateCoverPhoto(null);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Erro ao remover foto.';
+      showAlert('Erro', msg);
+    } finally {
+      setUploadingTarget(null);
+    }
+  };
+
+  const handleSaveProfile = async () => {
+    if (!phone.trim()) {
+      showAlert('Contato obrigatório', 'Informe um número de contato.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await updateContactInfo(phone, {
+        brand: bikeBrand,
+        model: bikeModel,
+        cc: bikeCc,
+      });
+      showAlert('Salvo', 'Dados de contato e moto atualizados!');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Erro ao atualizar perfil.';
+      showAlert('Erro', msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const hasCurrentPhoto =
+    photoMenuTarget === 'avatar'
+      ? Boolean(currentUser?.avatar_url)
+      : Boolean(currentUser?.cover_url);
+
+  return (
+    <ScrollView
+      style={[styles.container, { backgroundColor: colors.bg }]}
+      contentContainerStyle={styles.content}
+    >
+      {/* Card do Perfil com Capa (Moto) + Avatar + Lápis */}
+      <View style={[styles.profileCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={[styles.coverContainer, { backgroundColor: colors.inputBg }]}>
+          {currentUser?.cover_url ? (
+            <Image source={{ uri: currentUser.cover_url }} style={styles.coverImg} />
+          ) : (
+            <View style={styles.coverPlaceholder}>
+              <Bike size={28} color={colors.textSubtle} />
+              <Text style={[styles.coverPlaceholderText, { color: colors.textSubtle }]}>
+                Foto de capa da sua moto
+              </Text>
+            </View>
+          )}
+
+          {uploadingTarget === 'cover' && (
+            <View style={styles.coverLoading}>
+              <ActivityIndicator color="#fff" />
+            </View>
+          )}
+
+          <Pressable
+            onPress={() => setPhotoMenuTarget('cover')}
+            style={[styles.pencilBadge, styles.coverPencil, { backgroundColor: colors.accent }]}
+          >
+            <Pencil size={13} color="#fff" />
+          </Pressable>
+        </View>
+
+        <View style={styles.profileBody}>
+          <View style={styles.avatarWrapper}>
+            <View
+              style={[
+                styles.avatarCircle,
+                { backgroundColor: colors.inputBg, borderColor: colors.card },
+              ]}
+            >
+              {uploadingTarget === 'avatar' ? (
+                <ActivityIndicator color={colors.accent} />
+              ) : currentUser?.avatar_url ? (
+                <Image source={{ uri: currentUser.avatar_url }} style={styles.avatarImg} />
+              ) : (
+                <User size={34} color={colors.textSubtle} />
+              )}
+            </View>
+            <Pressable
+              onPress={() => setPhotoMenuTarget('avatar')}
+              style={[styles.pencilBadge, styles.avatarPencil, { backgroundColor: colors.accent }]}
+            >
+              <Pencil size={12} color="#fff" />
+            </Pressable>
+          </View>
+
+          <Text style={[styles.name, { color: colors.text }]}>
+            {formatRiderLabel(currentUser, true)}
+          </Text>
+
+          <View
+            style={[
+              styles.inputRow,
+              { backgroundColor: colors.inputBg, borderColor: colors.border },
+            ]}
+          >
+            <Phone size={16} color={colors.textSubtle} />
+            <TextInput
+              style={[styles.input, { color: colors.text }]}
+              placeholder="Número de contato / WhatsApp"
+              placeholderTextColor={colors.textSubtle}
+              keyboardType="phone-pad"
+              value={phone}
+              onChangeText={setPhone}
+            />
+          </View>
+
+          <BikeSelector
+            brand={bikeBrand}
+            model={bikeModel}
+            cc={bikeCc}
+            onChange={(next) => {
+              setBikeBrand(next.brand);
+              setBikeModel(next.model);
+              setBikeCc(next.cc);
+            }}
+          />
+
+          <Pressable
+            style={[styles.saveBtn, { backgroundColor: colors.accent }]}
+            onPress={handleSaveProfile}
+            disabled={saving}
+          >
+            <Save size={16} color="#fff" />
+            <Text style={styles.saveBtnText}>
+              {saving ? 'Salvando...' : 'Salvar Contato e Moto'}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Preferências de Notificação */}
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={[styles.rowLeft, { marginBottom: 12 }]}>
+          <Bell size={20} color={colors.accent} />
+          <Text style={[styles.cardTitle, { color: colors.text, marginBottom: 0 }]}>
+            Notificações de Viagens
+          </Text>
+        </View>
+
+        <View style={[styles.rowBetween, styles.prefRow, { borderBottomColor: colors.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.prefTitle, { color: colors.text }]}>
+              Viagens do Grupo Todo
+            </Text>
+            <Text style={[styles.meta, { color: colors.textSubtle }]}>
+              Receber alerta quando um líder agendar viagem do grupo.
+            </Text>
+          </View>
+          <Switch
+            value={notificationPrefs.groupTrips}
+            onValueChange={(v) => updateNotificationPrefs({ groupTrips: v })}
+            trackColor={{ false: '#64748B', true: colors.accent }}
+            thumbColor={notificationPrefs.groupTrips ? '#FFFFFF' : '#E2E8F0'}
+            {...({ activeThumbColor: '#FFFFFF' } as Record<string, unknown>)}
+          />
+        </View>
+
+        <View style={[styles.rowBetween, styles.prefRow, { borderBottomColor: 'transparent' }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.prefTitle, { color: colors.text }]}>
+              Viagens de Integrantes
+            </Text>
+            <Text style={[styles.meta, { color: colors.textSubtle }]}>
+              Receber alerta quando algum integrante agendar viagem solo.
+            </Text>
+          </View>
+          <Switch
+            value={notificationPrefs.memberTrips}
+            onValueChange={(v) => updateNotificationPrefs({ memberTrips: v })}
+            trackColor={{ false: '#64748B', true: colors.accent }}
+            thumbColor={notificationPrefs.memberTrips ? '#FFFFFF' : '#E2E8F0'}
+            {...({ activeThumbColor: '#FFFFFF' } as Record<string, unknown>)}
+          />
+        </View>
+
+        <Pressable
+          style={[
+            styles.testNotifBtn,
+            { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+          ]}
+          onPress={sendTestNotification}
+        >
+          <Bell size={15} color={colors.accent} />
+          <Text style={[styles.testNotifText, { color: colors.accent }]}>
+            Testar Notificação no Aparelho
+          </Text>
+        </Pressable>
+      </View>
+
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={styles.rowBetween}>
+          <View style={styles.rowLeft}>
+            <Eye size={20} color={colors.accent} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: colors.text }]}>
+                Modo Apresentação (Demo)
+              </Text>
+              <Text style={[styles.meta, { color: colors.textSubtle }]}>
+                Simula integrantes, viagens, intenções e quilometragem.
+              </Text>
+            </View>
+          </View>
+          <Switch
+            value={presentationMode}
+            onValueChange={setPresentationMode}
+            trackColor={{ false: '#64748B', true: colors.accent }}
+            thumbColor={presentationMode ? '#FFFFFF' : '#E2E8F0'}
+            {...({ activeThumbColor: '#FFFFFF' } as Record<string, unknown>)}
+          />
+        </View>
+      </View>
+
+      <Pressable
+        style={[styles.logoutBtn, { backgroundColor: colors.danger }]}
+        onPress={signOut}
+      >
+        <LogOut size={18} color="#fff" />
+        <Text style={styles.logoutText}>Sair da Conta</Text>
+      </Pressable>
+
+      {/* Modal de Opções da Foto (Câmera / Galeria / Remover) */}
+      <Modal visible={photoMenuTarget !== null} transparent animationType="fade">
+        <Pressable
+          style={styles.modalOverlay}
+          onPress={() => setPhotoMenuTarget(null)}
+        >
+          <View
+            style={[
+              styles.photoModal,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>
+                {photoMenuTarget === 'avatar' ? 'Foto de Perfil' : 'Foto de Capa (Moto)'}
+              </Text>
+              <Pressable onPress={() => setPhotoMenuTarget(null)}>
+                <X size={20} color={colors.textSubtle} />
+              </Pressable>
+            </View>
+
+            <Pressable
+              style={[styles.menuOption, { borderBottomColor: colors.border }]}
+              onPress={() => pickImage('camera')}
+            >
+              <Camera size={18} color={colors.accent} />
+              <Text style={[styles.menuOptionText, { color: colors.text }]}>
+                Tirar Foto (Câmera)
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={[
+                styles.menuOption,
+                { borderBottomColor: hasCurrentPhoto ? colors.border : 'transparent' },
+              ]}
+              onPress={() => pickImage('gallery')}
+            >
+              <ImageIcon size={18} color={colors.accent} />
+              <Text style={[styles.menuOptionText, { color: colors.text }]}>
+                Escolher da Galeria
+              </Text>
+            </Pressable>
+
+            {hasCurrentPhoto && (
+              <Pressable
+                style={[styles.menuOption, { borderBottomColor: 'transparent' }]}
+                onPress={handleRemovePhoto}
+              >
+                <Trash2 size={18} color={colors.danger} />
+                <Text style={[styles.menuOptionText, { color: colors.danger }]}>
+                  Remover Foto
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </Pressable>
+      </Modal>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  content: { padding: 16, gap: 14, paddingBottom: 32 },
+  profileCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  coverContainer: {
+    height: 135,
+    width: '100%',
+    position: 'relative',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  coverImg: { width: '100%', height: '100%' },
+  coverPlaceholder: { alignItems: 'center', gap: 6 },
+  coverPlaceholderText: { fontSize: 12, fontWeight: '600' },
+  coverLoading: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pencilBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#fff',
+  },
+  coverPencil: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+  },
+  profileBody: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+  },
+  avatarWrapper: {
+    marginTop: -40,
+    marginBottom: 8,
+    width: 82,
+    height: 82,
+    position: 'relative',
+  },
+  avatarCircle: {
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImg: { width: '100%', height: '100%' },
+  avatarPencil: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+  },
+  card: {
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+  },
+  cardTitle: { fontSize: 15, fontWeight: '700', marginBottom: 8 },
+  name: { fontSize: 18, fontWeight: '800', marginBottom: 12 },
+  meta: { fontSize: 12, marginTop: 2 },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+  },
+  input: { flex: 1, paddingVertical: 10, fontSize: 14 },
+  saveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 10,
+    paddingVertical: 11,
+    marginTop: 4,
+  },
+  saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  rowLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  prefRow: {
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  prefTitle: { fontSize: 14, fontWeight: '700' },
+  testNotifBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingVertical: 10,
+    marginTop: 10,
+  },
+  testNotifText: { fontSize: 13, fontWeight: '700' },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 12,
+    paddingVertical: 14,
+    marginTop: 4,
+  },
+  logoutText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  photoModal: {
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  modalTitle: { fontSize: 16, fontWeight: '800' },
+  menuOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+  },
+  menuOptionText: { fontSize: 14, fontWeight: '600' },
+});

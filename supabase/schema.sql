@@ -1,0 +1,296 @@
+-- ============================================================================
+-- MAPA RIDERS FREE v2.0 - SCHEMA SUPABASE (PostgreSQL + Auth + RLS)
+-- ============================================================================
+
+-- 1. Perfis de Usuários / Integrantes do Grupo
+CREATE TABLE IF NOT EXISTS profiles (
+  id UUID REFERENCES auth.users(id) ON DELETE CASCADE PRIMARY KEY,
+  full_name VARCHAR(120) NOT NULL,
+  nickname VARCHAR(60),
+  phone VARCHAR(30),
+  avatar_url TEXT,
+  cover_url TEXT,
+  bike_brand VARCHAR(60),
+  bike_model VARCHAR(100),
+  bike_cc INT,
+  role VARCHAR(20) DEFAULT 'member' CHECK (role IN ('admin', 'leader', 'member')),
+  notify_group_trips BOOLEAN DEFAULT true,
+  notify_member_trips BOOLEAN DEFAULT true,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS return_date DATE;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_time VARCHAR(10);
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_point VARCHAR(180);
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS trip_style VARCHAR(30) DEFAULT 'bate_e_volta';
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS waypoints JSONB DEFAULT '[]'::jsonb;
+
+-- Garante colunas novas caso a tabela já exista
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS phone VARCHAR(30);
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS cover_url TEXT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bike_brand VARCHAR(60);
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bike_cc INT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS notify_group_trips BOOLEAN DEFAULT true;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS notify_member_trips BOOLEAN DEFAULT true;
+
+-- Atualiza constraint de role para aceitar múltiplos líderes ('leader') além de 'admin' e 'member'
+ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_role_check;
+ALTER TABLE profiles ADD CONSTRAINT profiles_role_check CHECK (role IN ('admin', 'leader', 'member'));
+
+-- Cria perfil automaticamente ao cadastrar usuário (Email, Google ou Facebook)
+CREATE OR REPLACE FUNCTION handle_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+  INSERT INTO public.profiles (id, full_name, nickname, phone, bike_brand, bike_model, bike_cc, avatar_url)
+  VALUES (
+    NEW.id,
+    COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
+    COALESCE(
+      NEW.raw_user_meta_data->>'preferred_username',
+      split_part(COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)), ' ', 1)
+    ),
+    COALESCE(NEW.raw_user_meta_data->>'phone', NEW.phone),
+    NEW.raw_user_meta_data->>'bike_brand',
+    NEW.raw_user_meta_data->>'bike_model',
+    NULLIF(NEW.raw_user_meta_data->>'bike_cc', '')::INT,
+    COALESCE(NEW.raw_user_meta_data->>'avatar_url', NEW.raw_user_meta_data->>'picture')
+  )
+  ON CONFLICT (id) DO NOTHING;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+AFTER INSERT ON auth.users
+FOR EACH ROW EXECUTE FUNCTION handle_new_user();
+
+-- 2. Pontos Turísticos / Locais no Mapa
+CREATE TABLE IF NOT EXISTS places (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  created_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
+  name VARCHAR(150) NOT NULL,
+  city VARCHAR(100) NOT NULL,
+  state_uf CHAR(2) NOT NULL DEFAULT 'PI',
+  category VARCHAR(50) NOT NULL CHECK (
+    category IN (
+      'Viagem Realizada', 'Hotel', 'Cachoeira', 'Barragem', 'Praia',
+      'Parque', 'Delta', 'Museu', 'Bem Tombado', 'Serra da Capivara',
+      'Balneário', 'Outros'
+    )
+  ),
+  latitude DOUBLE PRECISION NOT NULL,
+  longitude DOUBLE PRECISION NOT NULL,
+  trail_distance VARCHAR(50),
+  trail_level VARCHAR(40),
+  water_season VARCHAR(80),
+  entry_type VARCHAR(40),
+  entry_fee VARCHAR(40),
+  road_description TEXT,
+  google_maps_url TEXT,
+  social_url TEXT,
+  is_public BOOLEAN DEFAULT true,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS return_date DATE;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_time VARCHAR(10);
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_point VARCHAR(180);
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS trip_style VARCHAR(30) DEFAULT 'bate_e_volta';
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS waypoints JSONB DEFAULT '[]'::jsonb;
+
+-- 3. Viagens (Realizadas, Próximas Marcadas e Intenções de Viagem)
+CREATE TABLE IF NOT EXISTS trips (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  created_by UUID REFERENCES profiles(id) ON DELETE CASCADE NOT NULL,
+  place_id UUID REFERENCES places(id) ON DELETE SET NULL,
+  title VARCHAR(160) NOT NULL,
+  destination_name VARCHAR(150) NOT NULL,
+  city VARCHAR(100),
+  state_uf CHAR(2) DEFAULT 'PI',
+  latitude DOUBLE PRECISION,
+  longitude DOUBLE PRECISION,
+  waypoints JSONB DEFAULT '[]'::jsonb,
+  trip_date DATE NOT NULL,
+  return_date DATE,
+  meeting_time VARCHAR(10),
+  meeting_point VARCHAR(180),
+  trip_style VARCHAR(30) DEFAULT 'bate_e_volta' CHECK (trip_style IN ('bate_e_volta', 'camping', 'expedicao', 'passeio')),
+  distance_km DECIMAL(10, 2) NOT NULL DEFAULT 0,
+  status VARCHAR(20) NOT NULL CHECK (status IN ('completed', 'planned', 'intention')),
+  scope VARCHAR(20) NOT NULL DEFAULT 'solo' CHECK (scope IN ('group', 'solo')),
+  is_public BOOLEAN NOT NULL DEFAULT true,
+  description TEXT,
+  road_description TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS return_date DATE;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_time VARCHAR(10);
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_point VARCHAR(180);
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS trip_style VARCHAR(30) DEFAULT 'bate_e_volta';
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS waypoints JSONB DEFAULT '[]'::jsonb;
+
+-- 4. Participantes da Viagem (permite contabilizar KM por integrante em viagens do grupo)
+CREATE TABLE IF NOT EXISTS trip_participants (
+  trip_id UUID REFERENCES trips(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+  distance_km_override DECIMAL(10, 2),
+  approval_status VARCHAR(20) NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending', 'approved')),
+  confirmed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (trip_id, user_id)
+);
+
+ALTER TABLE trip_participants ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'approved';
+
+-- 5. Mídias armazenadas no Cloudflare R2
+CREATE TABLE IF NOT EXISTS trip_media (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  trip_id UUID REFERENCES trips(id) ON DELETE CASCADE,
+  place_id UUID REFERENCES places(id) ON DELETE CASCADE,
+  uploaded_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
+  r2_key TEXT NOT NULL,
+  public_url TEXT NOT NULL,
+  caption VARCHAR(255),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS return_date DATE;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_time VARCHAR(10);
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_point VARCHAR(180);
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS trip_style VARCHAR(30) DEFAULT 'bate_e_volta';
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS waypoints JSONB DEFAULT '[]'::jsonb;
+
+-- ============================================================================
+-- ROW LEVEL SECURITY (RLS)
+-- ============================================================================
+ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE places ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trips ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_participants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_media ENABLE ROW LEVEL SECURITY;
+
+-- Profiles: todos autenticados veem integrantes do grupo; cada um edita o seu e líderes gerenciam membros
+DROP POLICY IF EXISTS "Perfis visíveis para autenticados" ON profiles;
+CREATE POLICY "Perfis visíveis para autenticados"
+  ON profiles FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "Usuário atualiza próprio perfil" ON profiles;
+CREATE POLICY "Usuário atualiza próprio perfil"
+  ON profiles FOR UPDATE TO authenticated USING (auth.uid() = id);
+DROP POLICY IF EXISTS "Líderes atualizam membros" ON profiles;
+CREATE POLICY "Líderes atualizam membros"
+  ON profiles FOR UPDATE TO authenticated
+  USING (EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader')));
+DROP POLICY IF EXISTS "Líderes removem membros" ON profiles;
+CREATE POLICY "Líderes removem membros"
+  ON profiles FOR DELETE TO authenticated
+  USING (
+    id <> auth.uid()
+    AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader'))
+  );
+
+-- Places: locais públicos visíveis a todos autenticados; privados apenas ao criador
+DROP POLICY IF EXISTS "Locais públicos ou próprios visíveis" ON places;
+CREATE POLICY "Locais públicos ou próprios visíveis"
+  ON places FOR SELECT TO authenticated
+  USING (is_public = true OR created_by = auth.uid());
+DROP POLICY IF EXISTS "Autenticados criam locais" ON places;
+CREATE POLICY "Autenticados criam locais"
+  ON places FOR INSERT TO authenticated WITH CHECK (auth.uid() = created_by);
+DROP POLICY IF EXISTS "Criador edita próprio local" ON places;
+CREATE POLICY "Criador edita próprio local"
+  ON places FOR UPDATE TO authenticated USING (auth.uid() = created_by);
+
+-- Trips / Intenções: públicas visíveis ao grupo; privadas apenas ao criador
+DROP POLICY IF EXISTS "Viagens públicas ou próprias visíveis" ON trips;
+CREATE POLICY "Viagens públicas ou próprias visíveis"
+  ON trips FOR SELECT TO authenticated
+  USING (is_public = true OR created_by = auth.uid());
+DROP POLICY IF EXISTS "Usuário cria próprias viagens/intenções" ON trips;
+CREATE POLICY "Usuário cria próprias viagens/intenções"
+  ON trips FOR INSERT TO authenticated WITH CHECK (auth.uid() = created_by);
+DROP POLICY IF EXISTS "Usuário edita próprias viagens/intenções" ON trips;
+CREATE POLICY "Usuário edita próprias viagens/intenções"
+  ON trips FOR UPDATE TO authenticated USING (auth.uid() = created_by);
+DROP POLICY IF EXISTS "Usuário remove próprias viagens/intenções" ON trips;
+CREATE POLICY "Usuário remove próprias viagens/intenções"
+  ON trips FOR DELETE TO authenticated USING (auth.uid() = created_by);
+
+-- Participantes
+DROP POLICY IF EXISTS "Participantes visíveis em viagens visíveis" ON trip_participants;
+CREATE POLICY "Participantes visíveis em viagens visíveis"
+  ON trip_participants FOR SELECT TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM trips t
+      WHERE t.id = trip_id AND (t.is_public = true OR t.created_by = auth.uid())
+    )
+  );
+DROP POLICY IF EXISTS "Usuário confirma própria participação" ON trip_participants;
+CREATE POLICY "Usuário confirma própria participação"
+  ON trip_participants FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+DROP POLICY IF EXISTS "Líderes aprovam participação" ON trip_participants;
+CREATE POLICY "Líderes aprovam participação"
+  ON trip_participants FOR UPDATE TO authenticated
+  USING (EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader')));
+DROP POLICY IF EXISTS "Usuário ou líder remove participação" ON trip_participants;
+CREATE POLICY "Usuário ou líder remove participação"
+  ON trip_participants FOR DELETE TO authenticated
+  USING (
+    auth.uid() = user_id
+    OR EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader'))
+  );
+
+-- Mídias R2
+DROP POLICY IF EXISTS "Mídias visíveis para autenticados" ON trip_media;
+CREATE POLICY "Mídias visíveis para autenticados"
+  ON trip_media FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "Usuário insere próprias mídias" ON trip_media;
+CREATE POLICY "Usuário insere próprias mídias"
+  ON trip_media FOR INSERT TO authenticated WITH CHECK (auth.uid() = uploaded_by);
+DROP POLICY IF EXISTS "Usuário remove próprias mídias" ON trip_media;
+CREATE POLICY "Usuário remove próprias mídias"
+  ON trip_media FOR DELETE TO authenticated USING (auth.uid() = uploaded_by);
+
+-- ============================================================================
+-- VIEWS DE ESTATÍSTICAS PARA O DASHBOARD
+-- ============================================================================
+CREATE OR REPLACE VIEW rider_km_stats AS
+SELECT
+  p.id AS user_id,
+  p.full_name,
+  p.nickname,
+  p.bike_model,
+  COALESCE(SUM(
+    CASE
+      WHEN t.status = 'completed' AND tp.approval_status = 'approved'
+        THEN COALESCE(tp.distance_km_override, t.distance_km)
+      ELSE 0
+    END
+  ), 0) AS total_km_completed,
+  COUNT(DISTINCT CASE WHEN t.status = 'completed' AND tp.approval_status = 'approved' THEN t.id END) AS completed_trips_count,
+  COUNT(DISTINCT CASE WHEN t.status IN ('planned', 'intention') AND (t.is_public = true OR t.created_by = auth.uid()) THEN t.id END) AS upcoming_trips_count
+FROM profiles p
+LEFT JOIN trip_participants tp ON tp.user_id = p.id
+LEFT JOIN trips t ON t.id = tp.trip_id
+GROUP BY p.id, p.full_name, p.nickname, p.bike_model;
+
+-- Habilita Realtime nas tabelas trips e trip_participants para notificações em tempo real
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime' AND tablename = 'trips'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE trips;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime' AND tablename = 'trip_participants'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE trip_participants;
+  END IF;
+END $$;
+
+NOTIFY pgrst, 'reload schema';

@@ -1,0 +1,939 @@
+import * as ImagePicker from 'expo-image-picker';
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Camera, Globe, Lock, MapPin, Plus, Trash2, UserCheck, Users, X } from 'lucide-react-native';
+import {
+  DatePickerField,
+  formatBrDate,
+  TimePickerField,
+} from '../../components/DateTimePickerField';
+import { LocationPickerField } from '../../components/LocationPickerField';
+import { ParticipantsPreview } from '../../components/ParticipantsPreview';
+import { useApp } from '../../contexts/AppContext';
+import {
+  formatRiderLabel,
+  MAX_TRIP_PHOTOS,
+  TRIP_STYLE_LABELS,
+  TripScope,
+  TripStatus,
+  TripStyle,
+  TripWaypoint,
+} from '../../types/models';
+import { calculateMultiStopRouteFromTeresina } from '../../utils/routing';
+
+export default function TripsScreen() {
+  const {
+    colors,
+    visibleTrips,
+    riders,
+    currentUser,
+    isLeader,
+    addTrip,
+    toggleTripVisibility,
+    toggleTripParticipation,
+    addTripPhotos,
+  } = useApp();
+  const [modalVisible, setModalVisible] = useState(false);
+  const [uploadingTripId, setUploadingTripId] = useState<string | null>(null);
+
+  const [title, setTitle] = useState('');
+  const [destination, setDestination] = useState('');
+  const [latitude, setLatitude] = useState<number | undefined>(undefined);
+  const [longitude, setLongitude] = useState<number | undefined>(undefined);
+  const [extraStops, setExtraStops] = useState<TripWaypoint[]>([]);
+  const [draftPhotos, setDraftPhotos] = useState<{ uri: string; mimeType?: string }[]>([]);
+  const [tripDate, setTripDate] = useState('2027-02-20');
+  const [returnDate, setReturnDate] = useState('2027-02-20');
+  const [meetingTime, setMeetingTime] = useState('06:00');
+  const [meetingPoint, setMeetingPoint] = useState('');
+  const [tripStyle, setTripStyle] = useState<TripStyle>('bate_e_volta');
+  const [distanceKm, setDistanceKm] = useState('');
+  const [status, setStatus] = useState<TripStatus>('planned');
+  const [scope, setScope] = useState<TripScope>('solo');
+  const [isPublic, setIsPublic] = useState(true);
+  const [description, setDescription] = useState('');
+
+  const recalcRouteKm = async (
+    mainLat: number | undefined,
+    mainLng: number | undefined,
+    stops: TripWaypoint[]
+  ) => {
+    const validStops: { latitude: number; longitude: number }[] = [];
+    if (typeof mainLat === 'number' && typeof mainLng === 'number') {
+      validStops.push({ latitude: mainLat, longitude: mainLng });
+    }
+    stops.forEach((s) => {
+      if (s.latitude && s.longitude) {
+        validStops.push({ latitude: s.latitude, longitude: s.longitude });
+      }
+    });
+    if (validStops.length > 0) {
+      const route = await calculateMultiStopRouteFromTeresina(validStops);
+      if (route.roundTripKm > 0) setDistanceKm(String(route.roundTripKm));
+    }
+  };
+
+  const handlePickDraftPhotos = async () => {
+    const remaining = MAX_TRIP_PHOTOS - draftPhotos.length;
+    if (remaining <= 0) {
+      const msg = `Limite máximo de ${MAX_TRIP_PHOTOS} fotos por viagem.`;
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Limite atingido', msg);
+      return;
+    }
+
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return;
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: true,
+      selectionLimit: remaining,
+      quality: 0.65,
+    });
+
+    if (result.canceled || !result.assets?.length) return;
+    setDraftPhotos((prev) =>
+      [
+        ...prev,
+        ...result.assets.map((a) => ({
+          uri: a.uri,
+          mimeType: a.mimeType ?? 'image/jpeg',
+        })),
+      ].slice(0, MAX_TRIP_PHOTOS)
+    );
+  };
+
+  const handleCreate = async () => {
+    if (!title.trim() || !destination.trim() || !tripDate.trim()) {
+      const msg = 'Preencha título, destino e data da viagem.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Campos obrigatórios', msg);
+      return;
+    }
+
+    await addTrip({
+      title: title.trim(),
+      destination_name: destination.trim(),
+      latitude,
+      longitude,
+      waypoints: extraStops.filter((s) => s.name.trim() !== ''),
+      initialPhotos: status === 'completed' ? draftPhotos : undefined,
+      trip_date: tripDate,
+      return_date: returnDate || undefined,
+      meeting_time: status === 'planned' ? meetingTime : undefined,
+      meeting_point: status === 'planned' ? meetingPoint.trim() || undefined : undefined,
+      trip_style: tripStyle,
+      distance_km: Number(distanceKm) || 0,
+      status,
+      scope,
+      is_public: isPublic,
+      description: description.trim() || undefined,
+    });
+
+    setTitle('');
+    setDestination('');
+    setLatitude(undefined);
+    setLongitude(undefined);
+    setExtraStops([]);
+    setDraftPhotos([]);
+    setMeetingPoint('');
+    setDistanceKm('');
+    setDescription('');
+    setModalVisible(false);
+  };
+
+  const handleAddProofPhotos = async (tripId: string, currentCount: number) => {
+    const remaining = MAX_TRIP_PHOTOS - currentCount;
+    if (remaining <= 0) {
+      const msg = `Esta viagem já atingiu o limite de ${MAX_TRIP_PHOTOS} fotos.`;
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Limite atingido', msg);
+      return;
+    }
+
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        const msg = 'Libere o acesso à galeria para anexar fotos da viagem.';
+        if (Platform.OS === 'web') window.alert(msg);
+        else Alert.alert('Permissão negada', msg);
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+        quality: 0.65,
+      });
+
+      if (result.canceled || !result.assets?.length) return;
+
+      setUploadingTripId(tripId);
+      await addTripPhotos(
+        tripId,
+        result.assets.map((a) => ({ uri: a.uri, mimeType: a.mimeType ?? 'image/jpeg' }))
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Erro ao enviar fotos.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Erro', msg);
+    } finally {
+      setUploadingTripId(null);
+    }
+  };
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.bg }]}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Pressable
+          style={[styles.addBtn, { backgroundColor: colors.accent }]}
+          onPress={() => setModalVisible(true)}
+        >
+          <Plus size={18} color="#fff" />
+          <Text style={styles.addBtnText}>Nova Viagem ou Intenção</Text>
+        </Pressable>
+
+        {visibleTrips.map((trip) => {
+          const author = riders.find((r) => r.id === trip.created_by);
+          const isOwner = trip.created_by === currentUser?.id;
+
+          return (
+            <View
+              key={trip.id}
+              style={[
+                styles.card,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <View style={styles.cardTop}>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>
+                  {trip.title}
+                </Text>
+                <Pressable
+                  onPress={() => isOwner && toggleTripVisibility(trip.id)}
+                  style={[styles.visBadge, { backgroundColor: colors.inputBg }]}
+                >
+                  {trip.is_public ? (
+                    <Globe size={14} color={colors.success} />
+                  ) : (
+                    <Lock size={14} color={colors.warning} />
+                  )}
+                  <Text style={[styles.visText, { color: colors.textMuted }]}>
+                    {trip.is_public ? 'Pública' : 'Privada'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <Text style={[styles.cardMeta, { color: colors.textMuted }]}>
+                {trip.destination_name} • Ida: {formatBrDate(trip.trip_date)}
+                {trip.return_date ? ` • Volta: ${formatBrDate(trip.return_date)}` : ''} •{' '}
+                {trip.distance_km} km
+              </Text>
+              <Text style={[styles.cardSub, { color: colors.textSubtle }]}>
+                {trip.status === 'completed'
+                  ? 'Realizada'
+                  : trip.status === 'planned'
+                  ? 'Marcada'
+                  : 'Intenção'}{' '}
+                • {TRIP_STYLE_LABELS[trip.trip_style ?? 'bate_e_volta']} •{' '}
+                {trip.scope === 'group' ? 'Viagem Oficial' : 'Solo'} • Por{' '}
+                {formatRiderLabel(author)}
+              </Text>
+
+              {trip.meeting_point || trip.meeting_time ? (
+                <View style={styles.meetingRow}>
+                  <MapPin size={12} color={colors.accent} />
+                  <Text style={[styles.meetingText, { color: colors.accent }]}>
+                    Encontro: {trip.meeting_point || 'A definir'}
+                    {trip.meeting_time ? ` às ${trip.meeting_time}` : ''}
+                  </Text>
+                </View>
+              ) : null}
+
+              {trip.description ? (
+                <Text style={[styles.cardDesc, { color: colors.textMuted }]}>
+                  {trip.description}
+                </Text>
+              ) : null}
+
+              {trip.photos && trip.photos.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.photosStrip}
+                  contentContainerStyle={{ gap: 8 }}
+                >
+                  {trip.photos.map((photoUrl, idx) => (
+                    <Image
+                      key={`${trip.id}-photo-${idx}`}
+                      source={{ uri: photoUrl }}
+                      style={styles.tripPhoto}
+                    />
+                  ))}
+                </ScrollView>
+              )}
+
+              {trip.status === 'completed' &&
+                (trip.photos?.length ?? 0) < MAX_TRIP_PHOTOS && (
+                <Pressable
+                  onPress={() => handleAddProofPhotos(trip.id, trip.photos?.length ?? 0)}
+                  disabled={uploadingTripId === trip.id}
+                  style={[
+                    styles.proofBtn,
+                    { backgroundColor: colors.inputBg, borderColor: colors.border },
+                  ]}
+                >
+                  {uploadingTripId === trip.id ? (
+                    <ActivityIndicator size="small" color={colors.accent} />
+                  ) : (
+                    <Camera size={14} color={colors.accent} />
+                  )}
+                  <Text style={[styles.proofBtnText, { color: colors.text }]}>
+                    {uploadingTripId === trip.id
+                      ? 'Comprimindo e enviando...'
+                      : `Adicionar Fotos (${trip.photos?.length ?? 0}/${MAX_TRIP_PHOTOS})`}
+                  </Text>
+                </Pressable>
+              )}
+
+              {trip.status === 'completed' && currentUser && (
+                <View style={[styles.partFooter, { borderTopColor: colors.border }]}>
+                  <ParticipantsPreview
+                    participantIds={trip.participant_ids}
+                    label={`${trip.participant_ids.length} com KM validado`}
+                  />
+
+                  {trip.participant_ids.includes(currentUser.id) ? (
+                    <View
+                      style={[
+                        styles.partBtn,
+                        { backgroundColor: colors.accentSoft, borderColor: colors.success },
+                      ]}
+                    >
+                      <UserCheck size={14} color={colors.success} />
+                      <Text style={[styles.partBtnText, { color: colors.success }]}>
+                        KM Validado ✓
+                      </Text>
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={() => toggleTripParticipation(trip.id)}
+                      style={[
+                        styles.partBtn,
+                        {
+                          backgroundColor: (trip.pending_participant_ids ?? []).includes(
+                            currentUser.id
+                          )
+                            ? colors.accentSoft
+                            : colors.accent,
+                          borderColor: colors.accent,
+                        },
+                      ]}
+                    >
+                      <UserCheck
+                        size={14}
+                        color={
+                          (trip.pending_participant_ids ?? []).includes(currentUser.id)
+                            ? colors.accent
+                            : '#fff'
+                        }
+                      />
+                      <Text
+                        style={[
+                          styles.partBtnText,
+                          {
+                            color: (trip.pending_participant_ids ?? []).includes(
+                              currentUser.id
+                            )
+                              ? colors.accent
+                              : '#fff',
+                          },
+                        ]}
+                      >
+                        {(trip.pending_participant_ids ?? []).includes(currentUser.id)
+                          ? 'Aguardando Liderança'
+                          : 'Eu fui (Solicitar KM)'}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+
+              {trip.status !== 'completed' && (
+                <View style={[styles.partFooter, { borderTopColor: colors.border }]}>
+                  <ParticipantsPreview
+                    participantIds={trip.participant_ids}
+                    label={`${trip.participant_ids.length} ${
+                      trip.participant_ids.length === 1
+                        ? trip.status === 'intention'
+                          ? 'com intenção'
+                          : 'confirmado'
+                        : trip.status === 'intention'
+                        ? 'com intenção'
+                        : 'confirmados'
+                    }`}
+                  />
+
+                  {currentUser && (
+                    <Pressable
+                      onPress={() => toggleTripParticipation(trip.id)}
+                      style={[
+                        styles.partBtn,
+                        {
+                          backgroundColor: trip.participant_ids.includes(currentUser.id)
+                            ? colors.accentSoft
+                            : colors.accent,
+                          borderColor: colors.accent,
+                        },
+                      ]}
+                    >
+                      <UserCheck
+                        size={14}
+                        color={
+                          trip.participant_ids.includes(currentUser.id)
+                            ? colors.accent
+                            : '#fff'
+                        }
+                      />
+                      <Text
+                        style={[
+                          styles.partBtnText,
+                          {
+                            color: trip.participant_ids.includes(currentUser.id)
+                              ? colors.accent
+                              : '#fff',
+                          },
+                        ]}
+                      >
+                        {trip.participant_ids.includes(currentUser.id)
+                          ? trip.status === 'intention'
+                            ? 'Intenção Confirmada ✓'
+                            : 'Confirmado ✓'
+                          : trip.status === 'intention'
+                          ? 'Também vou'
+                          : 'Confirmar'}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+            </View>
+          );
+        })}
+      </ScrollView>
+
+      <Modal visible={modalVisible} animationType="slide" transparent>
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>
+                Registrar Viagem / Intenção
+              </Text>
+              <Pressable onPress={() => setModalVisible(false)}>
+                <X size={22} color={colors.textSubtle} />
+              </Pressable>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <TextInput
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor: colors.border,
+                    color: colors.text,
+                  },
+                ]}
+                placeholder="Título (ex: Bate e volta Pedro II)"
+                placeholderTextColor={colors.textSubtle}
+                value={title}
+                onChangeText={setTitle}
+              />
+
+              <LocationPickerField
+                destination={destination}
+                latitude={latitude}
+                longitude={longitude}
+                onChange={(next) => {
+                  setDestination(next.destination);
+                  setLatitude(next.latitude);
+                  setLongitude(next.longitude);
+                  if (next.calculatedRoundTripKm > 0) {
+                    recalcRouteKm(next.latitude, next.longitude, extraStops);
+                  }
+                }}
+              />
+
+              {extraStops.map((stop, idx) => (
+                <View key={`stop-${idx}`} style={styles.extraStopRow}>
+                  <View style={{ flex: 1 }}>
+                    <LocationPickerField
+                      destination={stop.name}
+                      latitude={stop.latitude}
+                      longitude={stop.longitude}
+                      onChange={(next) => {
+                        const updated = extraStops.map((s, i) =>
+                          i === idx
+                            ? {
+                                name: next.destination,
+                                latitude: next.latitude,
+                                longitude: next.longitude,
+                              }
+                            : s
+                        );
+                        setExtraStops(updated);
+                        if (next.calculatedRoundTripKm > 0) {
+                          recalcRouteKm(latitude, longitude, updated);
+                        }
+                      }}
+                    />
+                  </View>
+                  <Pressable
+                    onPress={() => {
+                      const updated = extraStops.filter((_, i) => i !== idx);
+                      setExtraStops(updated);
+                      recalcRouteKm(latitude, longitude, updated);
+                    }}
+                    style={styles.removeStopBtn}
+                  >
+                    <Trash2 size={16} color={colors.danger} />
+                  </Pressable>
+                </View>
+              ))}
+
+              <Pressable
+                onPress={() =>
+                  setExtraStops((prev) => [
+                    ...prev,
+                    { name: '', latitude: 0, longitude: 0 },
+                  ])
+                }
+                style={[
+                  styles.addStopBtn,
+                  { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                ]}
+              >
+                <Plus size={14} color={colors.accent} />
+                <Text style={[styles.addStopText, { color: colors.accent }]}>
+                  Adicionar Parada / Destino
+                </Text>
+              </Pressable>
+
+              <Text style={[styles.label, { color: colors.textMuted }]}>Tipo</Text>
+              <View style={styles.rowBtns}>
+                {(['planned', 'intention', 'completed'] as TripStatus[]).map((item) => (
+                  <Pressable
+                    key={item}
+                    style={[
+                      styles.optBtn,
+                      { backgroundColor: colors.inputBg, borderColor: colors.border },
+                      status === item && {
+                        backgroundColor: colors.accent,
+                        borderColor: colors.accent,
+                      },
+                    ]}
+                    onPress={() => setStatus(item)}
+                  >
+                    <Text
+                      style={[
+                        styles.optText,
+                        { color: status === item ? '#fff' : colors.text },
+                      ]}
+                    >
+                      {item === 'intention'
+                        ? 'Intenção'
+                        : item === 'planned'
+                        ? 'Marcada'
+                        : 'Realizada'}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <Text style={[styles.label, { color: colors.textMuted }]}>Modalidade</Text>
+              <View style={styles.styleGrid}>
+                {(Object.keys(TRIP_STYLE_LABELS) as TripStyle[]).map((st) => (
+                  <Pressable
+                    key={st}
+                    style={[
+                      styles.styleChip,
+                      { backgroundColor: colors.inputBg, borderColor: colors.border },
+                      tripStyle === st && {
+                        backgroundColor: colors.accent,
+                        borderColor: colors.accent,
+                      },
+                    ]}
+                    onPress={() => setTripStyle(st)}
+                  >
+                    <Text
+                      style={[
+                        styles.optText,
+                        { color: tripStyle === st ? '#fff' : colors.text },
+                      ]}
+                    >
+                      {TRIP_STYLE_LABELS[st]}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <View style={styles.twoCol}>
+                <View style={{ flex: 1 }}>
+                  <DatePickerField
+                    label="Data da Viagem (Ida)"
+                    value={tripDate}
+                    onChange={setTripDate}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <DatePickerField
+                    label="Data da Volta"
+                    value={returnDate}
+                    onChange={setReturnDate}
+                  />
+                </View>
+              </View>
+
+              {status === 'planned' && (
+                <>
+                  <TimePickerField
+                    label="Horário do Ponto de Encontro"
+                    value={meetingTime}
+                    onChange={setMeetingTime}
+                  />
+                  <TextInput
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: colors.inputBg,
+                        borderColor: colors.border,
+                        color: colors.text,
+                      },
+                    ]}
+                    placeholder="Ponto de encontro (ex: Posto Shell Frei Serafim)"
+                    placeholderTextColor={colors.textSubtle}
+                    value={meetingPoint}
+                    onChangeText={setMeetingPoint}
+                  />
+                </>
+              )}
+
+              <TextInput
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor: colors.border,
+                    color: colors.text,
+                  },
+                ]}
+                placeholder="Distância total estimada (km)"
+                placeholderTextColor={colors.textSubtle}
+                keyboardType="numeric"
+                value={distanceKm}
+                onChangeText={setDistanceKm}
+              />
+
+              <View>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      height: 82,
+                      textAlignVertical: 'top',
+                      backgroundColor: colors.inputBg,
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                  placeholder="Observações / Roteiro (máx. 500 caracteres)"
+                  placeholderTextColor={colors.textSubtle}
+                  multiline
+                  maxLength={500}
+                  value={description}
+                  onChangeText={setDescription}
+                />
+                <Text style={[styles.charCounter, { color: colors.textSubtle }]}>
+                  {description.length}/500
+                </Text>
+              </View>
+
+              {status === 'completed' && (
+                <View style={{ marginBottom: 12 }}>
+                  <Pressable
+                    onPress={handlePickDraftPhotos}
+                    style={[
+                      styles.addStopBtn,
+                      { backgroundColor: colors.inputBg, borderColor: colors.border },
+                    ]}
+                  >
+                    <Camera size={15} color={colors.accent} />
+                    <Text style={[styles.addStopText, { color: colors.text }]}>
+                      Adicionar Fotos ({draftPhotos.length}/{MAX_TRIP_PHOTOS})
+                    </Text>
+                  </Pressable>
+                  {draftPhotos.length > 0 && (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                      {draftPhotos.map((p, idx) => (
+                        <View key={`draft-${idx}`} style={{ position: 'relative' }}>
+                          <Image source={{ uri: p.uri }} style={styles.tripPhoto} />
+                          <Pressable
+                            onPress={() =>
+                              setDraftPhotos((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            style={styles.removeDraftPhoto}
+                          >
+                            <X size={12} color="#fff" />
+                          </Pressable>
+                        </View>
+                      ))}
+                    </ScrollView>
+                  )}
+                </View>
+              )}
+
+              {isLeader && (
+                <>
+                  <Text style={[styles.label, { color: colors.textMuted }]}>Escopo</Text>
+                  <View style={styles.rowBtns}>
+                    {(['solo', 'group'] as TripScope[]).map((item) => (
+                      <Pressable
+                        key={item}
+                        style={[
+                          styles.optBtn,
+                          { backgroundColor: colors.inputBg, borderColor: colors.border },
+                          scope === item && {
+                            backgroundColor: colors.accent,
+                            borderColor: colors.accent,
+                          },
+                        ]}
+                        onPress={() => setScope(item)}
+                      >
+                        <Text
+                          style={[
+                            styles.optText,
+                            { color: scope === item ? '#fff' : colors.text },
+                          ]}
+                        >
+                          {item === 'solo' ? 'Individual' : 'Viagem Oficial'}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              )}
+
+              <View style={styles.switchRow}>
+                <Text style={[styles.label, { color: colors.textMuted }]}>
+                  Visível para o grupo (Pública)
+                </Text>
+                <Switch
+                  value={isPublic}
+                  onValueChange={setIsPublic}
+                  trackColor={{ false: '#64748B', true: colors.accent }}
+                  thumbColor={isPublic ? '#FFFFFF' : '#E2E8F0'}
+                  {...({ activeThumbColor: '#FFFFFF' } as Record<string, unknown>)}
+                />
+              </View>
+
+              <Pressable
+                style={[styles.saveBtn, { backgroundColor: colors.success }]}
+                onPress={handleCreate}
+              >
+                <Text style={styles.saveBtnText}>Salvar</Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  content: { padding: 16, paddingBottom: 32 },
+  addBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 12,
+    paddingVertical: 14,
+    marginBottom: 16,
+  },
+  addBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  card: {
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+  },
+  cardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  cardTitle: { flex: 1, fontSize: 16, fontWeight: '700' },
+  visBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  visText: { fontSize: 11, fontWeight: '600' },
+  cardMeta: { fontSize: 13, marginTop: 4 },
+  cardSub: { fontSize: 12, marginTop: 4 },
+  meetingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 6,
+  },
+  meetingText: { fontSize: 12, fontWeight: '700' },
+  cardDesc: { fontSize: 13, marginTop: 8 },
+  photosStrip: { marginTop: 10 },
+  tripPhoto: { width: 86, height: 64, borderRadius: 8 },
+  proofBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  proofBtnText: { fontSize: 12, fontWeight: '700' },
+  partFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    gap: 8,
+  },
+  partCountRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  partCountText: { fontSize: 12, fontWeight: '700' },
+  partBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  partBtnText: { fontSize: 12, fontWeight: '700' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'center',
+    padding: 16,
+  },
+  modalCard: {
+    maxHeight: '88%',
+    borderRadius: 18,
+    padding: 18,
+    borderWidth: 1,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  modalTitle: { fontSize: 17, fontWeight: '700' },
+  input: {
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+    borderWidth: 1,
+  },
+  charCounter: {
+    fontSize: 11,
+    textAlign: 'right',
+    marginTop: -6,
+    marginBottom: 10,
+  },
+  twoCol: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  label: { fontSize: 13, fontWeight: '600', marginBottom: 6 },
+  rowBtns: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  styleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  styleChip: {
+    width: '48%',
+    paddingVertical: 9,
+    borderRadius: 8,
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  optBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 8,
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  optText: { fontSize: 12, fontWeight: '700' },
+  switchRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  saveBtn: {
+    paddingVertical: 13,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  extraStopRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  removeStopBtn: { paddingTop: 12, paddingHorizontal: 4 },
+  addStopBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  addStopText: { fontSize: 12, fontWeight: '700' },
+  removeDraftPhoto: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    borderRadius: 10,
+    padding: 3,
+  },
+});

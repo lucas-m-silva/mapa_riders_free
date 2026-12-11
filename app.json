@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "Riders Free",
+    "slug": "mapa-riders-free",
+    "scheme": "maparidersfree",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ridersfree.mapa"
+    },
+    "android": {
+      "package": "com.ridersfree.mapa",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#0B1120"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/icon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-web-browser"
+    ]
+  }
+}

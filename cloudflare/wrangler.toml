@@ -1,0 +1,10 @@
+name = "mapa-riders-free-upload"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "mapa-riders-free"
+
+[vars]
+R2_PUBLIC_URL = "https://pub-3d8ba26f1577442b84a21fef0908df33.r2.dev"

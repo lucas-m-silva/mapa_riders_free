@@ -1,0 +1,872 @@
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  DEMO_CURRENT_USER_ID,
+  DEMO_PLACES,
+  DEMO_RIDERS,
+  DEMO_TRIPS,
+} from '../data/demoData';
+import {
+  requestNotificationPermission,
+  triggerTripNotification,
+} from '../services/notifications';
+import { isR2Configured, uploadFileToR2 } from '../services/r2Storage';
+import { isSupabaseConfigured, supabase } from '../services/supabase';
+import { AppColors, DARK_COLORS, LIGHT_COLORS, ThemeMode } from '../theme/colors';
+import {
+  MAX_TRIP_PHOTOS,
+  NotificationPreferences,
+  Place,
+  RiderKmStats,
+  RiderProfile,
+  Trip,
+  TripScope,
+  TripStatus,
+  TripStyle,
+  TripWaypoint,
+} from '../types/models';
+
+const PRESENTATION_STORAGE_KEY = '@mapa_riders_free:presentation_mode';
+const THEME_STORAGE_KEY = '@mapa_riders_free:theme_mode';
+const NOTIFY_PREFS_STORAGE_KEY = '@mapa_riders_free:notify_prefs';
+
+export interface CreateTripInput {
+  title: string;
+  destination_name: string;
+  city?: string;
+  state_uf?: string;
+  latitude?: number;
+  longitude?: number;
+  waypoints?: TripWaypoint[];
+  initialPhotos?: { uri: string; mimeType?: string }[];
+  trip_date: string;
+  return_date?: string;
+  meeting_time?: string;
+  meeting_point?: string;
+  trip_style?: TripStyle;
+  distance_km: number;
+  status: TripStatus;
+  scope: TripScope;
+  is_public: boolean;
+  description?: string;
+}
+
+interface AppContextValue {
+  theme: ThemeMode;
+  colors: AppColors;
+  toggleTheme: () => Promise<void>;
+  presentationMode: boolean;
+  setPresentationMode: (enabled: boolean) => Promise<void>;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  needsPhoneSetup: boolean;
+  isLeader: boolean;
+  currentUser: RiderProfile | null;
+  riders: RiderProfile[];
+  places: Place[];
+  trips: Trip[];
+  visibleTrips: Trip[];
+  riderStats: RiderKmStats[];
+  groupTotalKm: number;
+  selectedRiderFilter: string | 'all';
+  setSelectedRiderFilter: (id: string | 'all') => void;
+  notificationPrefs: NotificationPreferences;
+  updateNotificationPrefs: (next: Partial<NotificationPreferences>) => Promise<void>;
+  sendTestNotification: () => Promise<void>;
+  addTrip: (input: CreateTripInput) => Promise<void>;
+  toggleTripVisibility: (tripId: string) => Promise<void>;
+  toggleTripParticipation: (tripId: string) => Promise<void>;
+  approveTripParticipation: (tripId: string, userId: string) => Promise<void>;
+  rejectTripParticipation: (tripId: string, userId: string) => Promise<void>;
+  removeMember: (memberId: string) => Promise<void>;
+  toggleLeaderRole: (memberId: string) => Promise<void>;
+  updateContactInfo: (
+    phone: string,
+    bike?: { brand?: string; model?: string; cc?: number | null }
+  ) => Promise<void>;
+  updateAvatar: (uri: string | null, mimeType?: string) => Promise<void>;
+  updateCoverPhoto: (uri: string | null, mimeType?: string) => Promise<void>;
+  addTripPhotos: (
+    tripId: string,
+    assets: { uri: string; mimeType?: string }[]
+  ) => Promise<void>;
+  signOut: () => Promise<void>;
+  refreshData: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | undefined>(undefined);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [presentationMode, setPresentationModeState] = useState<boolean>(!isSupabaseConfigured);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
+
+  const [riders, setRiders] = useState<RiderProfile[]>(DEMO_RIDERS);
+  const [places, setPlaces] = useState<Place[]>(DEMO_PLACES);
+  const [trips, setTrips] = useState<Trip[]>(DEMO_TRIPS);
+  const [selectedRiderFilter, setSelectedRiderFilter] = useState<string | 'all'>('group');
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>({
+    groupTrips: true,
+    memberTrips: true,
+  });
+
+  const prefsRef = useRef(notificationPrefs);
+  prefsRef.current = notificationPrefs;
+
+  const ridersRef = useRef(riders);
+  ridersRef.current = riders;
+
+  const tripsRef = useRef(trips);
+  tripsRef.current = trips;
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [savedMode, savedTheme, savedPrefs] = await Promise.all([
+          AsyncStorage.getItem(PRESENTATION_STORAGE_KEY),
+          AsyncStorage.getItem(THEME_STORAGE_KEY),
+          AsyncStorage.getItem(NOTIFY_PREFS_STORAGE_KEY),
+        ]);
+        if (savedMode !== null) {
+          setPresentationModeState(savedMode === 'true');
+        }
+        if (savedTheme === 'light' || savedTheme === 'dark') {
+          setTheme(savedTheme);
+        }
+        if (savedPrefs) {
+          setNotificationPrefs(JSON.parse(savedPrefs) as NotificationPreferences);
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
+    supabase.auth.getSession().then(({ data }) => {
+      setSessionUserId(data.session?.user?.id ?? null);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSessionUserId(session?.user?.id ?? null);
+    });
+
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  const notifyForTrip = async (trip: {
+    title: string;
+    destination_name: string;
+    trip_date: string;
+    scope: TripScope;
+    status: TripStatus;
+    is_public: boolean;
+    created_by: string;
+  }) => {
+    if (!trip.is_public || trip.status === 'completed') return;
+
+    const prefs = prefsRef.current;
+    if (trip.scope === 'group' && !prefs.groupTrips) return;
+    if (trip.scope === 'solo' && !prefs.memberTrips) return;
+
+    const author = ridersRef.current.find((r) => r.id === trip.created_by);
+    const authorName = author?.nickname || author?.full_name || 'Um integrante';
+
+    if (trip.scope === 'group') {
+      await triggerTripNotification(
+        `Riders Free • Viagem do Grupo (${trip.trip_date})`,
+        `${trip.title} — Destino: ${trip.destination_name}`
+      );
+    } else {
+      await triggerTripNotification(
+        `Riders Free • ${authorName} agendou uma viagem`,
+        `${trip.title} para ${trip.trip_date} (${trip.destination_name})`
+      );
+    }
+  };
+
+  const refreshData = async () => {
+    if (presentationMode || !isSupabaseConfigured) {
+      setRiders(DEMO_RIDERS);
+      setPlaces(DEMO_PLACES);
+      setTrips(DEMO_TRIPS);
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const [profilesRes, placesRes, tripsRes, participantsRes, mediaRes] =
+        await Promise.all([
+          supabase.from('profiles').select('*'),
+          supabase.from('places').select('*'),
+          supabase.from('trips').select('*').order('trip_date', { ascending: false }),
+          supabase.from('trip_participants').select('trip_id, user_id, approval_status'),
+          supabase.from('trip_media').select('trip_id, public_url'),
+        ]);
+
+      if (profilesRes.data) setRiders(profilesRes.data as RiderProfile[]);
+      if (placesRes.data) setPlaces(placesRes.data as Place[]);
+      if (tripsRes.data) {
+        const participantsByTrip = new Map<string, string[]>();
+        const pendingByTrip = new Map<string, string[]>();
+        (participantsRes.data ?? []).forEach(
+          (row: { trip_id: string; user_id: string; approval_status?: string }) => {
+            if (row.approval_status === 'pending') {
+              const list = pendingByTrip.get(row.trip_id) ?? [];
+              list.push(row.user_id);
+              pendingByTrip.set(row.trip_id, list);
+            } else {
+              const list = participantsByTrip.get(row.trip_id) ?? [];
+              list.push(row.user_id);
+              participantsByTrip.set(row.trip_id, list);
+            }
+          }
+        );
+
+        const photosByTrip = new Map<string, string[]>();
+        (mediaRes.data ?? []).forEach((row: { trip_id: string; public_url: string }) => {
+          if (!row.trip_id) return;
+          const list = photosByTrip.get(row.trip_id) ?? [];
+          list.push(row.public_url);
+          photosByTrip.set(row.trip_id, list);
+        });
+
+        setTrips(
+          tripsRes.data.map((t: Record<string, unknown>) => ({
+            ...(t as unknown as Trip),
+            distance_km: Number(t.distance_km ?? 0),
+            participant_ids: participantsByTrip.get(t.id as string) ?? [t.created_by as string],
+            pending_participant_ids: pendingByTrip.get(t.id as string) ?? [],
+            waypoints: Array.isArray(t.waypoints) ? (t.waypoints as TripWaypoint[]) : [],
+            photos: photosByTrip.get(t.id as string) ?? [],
+          }))
+        );
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshData();
+  }, [presentationMode, sessionUserId]);
+
+  // Escuta novas viagens públicas e aprovações de KM em tempo real no Supabase
+  useEffect(() => {
+    if (presentationMode || !isSupabaseConfigured || !sessionUserId) return;
+
+    requestNotificationPermission();
+
+    const channel = supabase
+      .channel('riders-trips-notifications')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'trips' },
+        (payload) => {
+          const newRow = payload.new as Trip;
+          if (newRow.created_by !== sessionUserId) {
+            notifyForTrip(newRow);
+          }
+          refreshData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'trip_participants',
+          filter: `user_id=eq.${sessionUserId}`,
+        },
+        (payload) => {
+          const updated = payload.new as { trip_id?: string; approval_status?: string };
+          const previous = payload.old as { approval_status?: string } | undefined;
+          if (
+            updated.approval_status === 'approved' &&
+            previous?.approval_status !== 'approved' &&
+            updated.trip_id
+          ) {
+            const approvedTrip = tripsRef.current.find((t) => t.id === updated.trip_id);
+            triggerTripNotification(
+              'Riders Free • Quilometragem Aprovada!',
+              approvedTrip
+                ? `Sua participação em "${approvedTrip.title}" (+${approvedTrip.distance_km} km) foi confirmada pela liderança.`
+                : 'Sua quilometragem de viagem foi confirmada pela liderança!'
+            );
+          }
+          refreshData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [presentationMode, sessionUserId]);
+
+  const toggleTheme = async () => {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    await AsyncStorage.setItem(THEME_STORAGE_KEY, next);
+  };
+
+  const colors = theme === 'dark' ? DARK_COLORS : LIGHT_COLORS;
+
+  const setPresentationMode = async (enabled: boolean) => {
+    setPresentationModeState(enabled);
+    await AsyncStorage.setItem(PRESENTATION_STORAGE_KEY, String(enabled));
+  };
+
+  const currentUser = useMemo<RiderProfile | null>(() => {
+    if (presentationMode) {
+      return riders.find((r) => r.id === DEMO_CURRENT_USER_ID) ?? riders[0] ?? null;
+    }
+    if (!sessionUserId) return null;
+    return riders.find((r) => r.id === sessionUserId) ?? null;
+  }, [presentationMode, riders, sessionUserId]);
+
+  const isAuthenticated = presentationMode || Boolean(sessionUserId);
+  const isLeader = currentUser?.role === 'leader' || currentUser?.role === 'admin';
+
+  const needsPhoneSetup = Boolean(
+    !presentationMode &&
+      sessionUserId &&
+      currentUser &&
+      (!currentUser.phone || currentUser.phone.trim() === '')
+  );
+
+  const visibleTrips = useMemo(() => {
+    const activeId = currentUser?.id;
+    return trips.filter((t) => t.is_public || t.created_by === activeId);
+  }, [trips, currentUser]);
+
+  const riderStats = useMemo<RiderKmStats[]>(() => {
+    return riders
+      .map((rider) => {
+        const completed = visibleTrips.filter(
+          (t) => t.status === 'completed' && t.participant_ids.includes(rider.id)
+        );
+        const upcoming = visibleTrips.filter(
+          (t) =>
+            (t.status === 'planned' || t.status === 'intention') &&
+            (t.participant_ids.includes(rider.id) || t.created_by === rider.id)
+        );
+        const totalKm = completed.reduce((acc, t) => acc + t.distance_km, 0);
+
+        return {
+          user_id: rider.id,
+          full_name: rider.full_name,
+          nickname: rider.nickname,
+          bike_model: rider.bike_model,
+          total_km_completed: totalKm,
+          completed_trips_count: completed.length,
+          upcoming_trips_count: upcoming.length,
+        };
+      })
+      .sort((a, b) => b.total_km_completed - a.total_km_completed);
+  }, [riders, visibleTrips]);
+
+  const groupTotalKm = useMemo(() => {
+    return riderStats.reduce((acc, item) => acc + item.total_km_completed, 0);
+  }, [riderStats]);
+
+  const updateNotificationPrefs = async (next: Partial<NotificationPreferences>) => {
+    const updated = { ...notificationPrefs, ...next };
+    setNotificationPrefs(updated);
+    await AsyncStorage.setItem(NOTIFY_PREFS_STORAGE_KEY, JSON.stringify(updated));
+
+    if (updated.groupTrips || updated.memberTrips) {
+      await requestNotificationPermission();
+    }
+
+    if (!presentationMode && isSupabaseConfigured && sessionUserId) {
+      await supabase
+        .from('profiles')
+        .update({
+          notify_group_trips: updated.groupTrips,
+          notify_member_trips: updated.memberTrips,
+        })
+        .eq('id', sessionUserId);
+    }
+  };
+
+  const sendTestNotification = async () => {
+    await triggerTripNotification(
+      'Riders Free • Alerta de Viagem',
+      notificationPrefs.groupTrips
+        ? 'Exemplo: Viagem do grupo marcada para 24/01/2027!'
+        : 'Exemplo: Lucas agendou uma viagem para 24/01/2027!'
+    );
+  };
+
+  const addTrip = async (input: CreateTripInput) => {
+    const userId = currentUser?.id ?? DEMO_CURRENT_USER_ID;
+    const { initialPhotos, ...tripPayload } = input;
+    const limitedPhotos = (initialPhotos ?? []).slice(0, MAX_TRIP_PHOTOS);
+
+    if (presentationMode || !isSupabaseConfigured) {
+      const newTrip: Trip = {
+        id: `trip-${Date.now()}`,
+        created_by: userId,
+        title: tripPayload.title,
+        destination_name: tripPayload.destination_name,
+        city: tripPayload.city ?? null,
+        state_uf: tripPayload.state_uf ?? 'PI',
+        latitude: tripPayload.latitude ?? -5.0892,
+        longitude: tripPayload.longitude ?? -42.8019,
+        waypoints: tripPayload.waypoints ?? [],
+        trip_date: tripPayload.trip_date,
+        return_date: tripPayload.return_date ?? null,
+        meeting_time: tripPayload.meeting_time ?? null,
+        meeting_point: tripPayload.meeting_point ?? null,
+        trip_style: tripPayload.trip_style ?? 'bate_e_volta',
+        distance_km: tripPayload.distance_km,
+        status: tripPayload.status,
+        scope: tripPayload.scope,
+        is_public: tripPayload.is_public,
+        description: tripPayload.description ?? null,
+        participant_ids: [userId],
+        photos: limitedPhotos.map((p) => p.uri),
+      };
+      setTrips((prev) => [newTrip, ...prev]);
+      await notifyForTrip(newTrip);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('trips')
+      .insert({
+        ...tripPayload,
+        created_by: userId,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    await supabase.from('trip_participants').insert({
+      trip_id: data.id,
+      user_id: userId,
+      approval_status: 'approved',
+    });
+
+    if (limitedPhotos.length > 0) {
+      await addTripPhotos(data.id, limitedPhotos);
+    }
+
+    await notifyForTrip({
+      ...tripPayload,
+      created_by: userId,
+    });
+
+    await refreshData();
+  };
+
+  const toggleTripVisibility = async (tripId: string) => {
+    const target = trips.find((t) => t.id === tripId);
+    if (!target || target.created_by !== currentUser?.id) return;
+
+    const nextVisibility = !target.is_public;
+    setTrips((prev) =>
+      prev.map((t) => (t.id === tripId ? { ...t, is_public: nextVisibility } : t))
+    );
+
+    if (!presentationMode && isSupabaseConfigured) {
+      await supabase
+        .from('trips')
+        .update({ is_public: nextVisibility })
+        .eq('id', tripId);
+    }
+  };
+
+  const toggleTripParticipation = async (tripId: string) => {
+    const userId = currentUser?.id;
+    if (!userId) return;
+
+    const target = trips.find((t) => t.id === tripId);
+    if (!target) return;
+
+    // Em viagens já realizadas, o integrante solicita aprovação da liderança para contar KM
+    if (target.status === 'completed') {
+      const alreadyApproved = target.participant_ids.includes(userId);
+      if (alreadyApproved) return; // Já validado pela liderança
+
+      const alreadyPending = (target.pending_participant_ids ?? []).includes(userId);
+      const nextPending = alreadyPending
+        ? (target.pending_participant_ids ?? []).filter((id) => id !== userId)
+        : [...(target.pending_participant_ids ?? []), userId];
+
+      setTrips((prev) =>
+        prev.map((t) =>
+          t.id === tripId ? { ...t, pending_participant_ids: nextPending } : t
+        )
+      );
+
+      if (!presentationMode && isSupabaseConfigured) {
+        if (alreadyPending) {
+          await supabase
+            .from('trip_participants')
+            .delete()
+            .eq('trip_id', tripId)
+            .eq('user_id', userId);
+        } else {
+          await supabase.from('trip_participants').insert({
+            trip_id: tripId,
+            user_id: userId,
+            approval_status: 'pending',
+          });
+        }
+      }
+      return;
+    }
+
+    const alreadyIn = target.participant_ids.includes(userId);
+    const nextParticipants = alreadyIn
+      ? target.participant_ids.filter((id) => id !== userId)
+      : [...target.participant_ids, userId];
+
+    setTrips((prev) =>
+      prev.map((t) =>
+        t.id === tripId ? { ...t, participant_ids: nextParticipants } : t
+      )
+    );
+
+    if (!presentationMode && isSupabaseConfigured) {
+      if (alreadyIn) {
+        await supabase
+          .from('trip_participants')
+          .delete()
+          .eq('trip_id', tripId)
+          .eq('user_id', userId);
+      } else {
+        await supabase.from('trip_participants').insert({
+          trip_id: tripId,
+          user_id: userId,
+          approval_status: 'approved',
+        });
+      }
+    }
+  };
+
+  const approveTripParticipation = async (tripId: string, userId: string) => {
+    if (!isLeader) return;
+
+    const targetTrip = trips.find((t) => t.id === tripId);
+
+    setTrips((prev) =>
+      prev.map((t) => {
+        if (t.id !== tripId) return t;
+        const nextPending = (t.pending_participant_ids ?? []).filter((id) => id !== userId);
+        const nextApproved = t.participant_ids.includes(userId)
+          ? t.participant_ids
+          : [...t.participant_ids, userId];
+        return {
+          ...t,
+          pending_participant_ids: nextPending,
+          participant_ids: nextApproved,
+        };
+      })
+    );
+
+    if (presentationMode || !isSupabaseConfigured) {
+      if (targetTrip) {
+        const rider = riders.find((r) => r.id === userId);
+        await triggerTripNotification(
+          'Riders Free • Quilometragem Aprovada!',
+          `${rider?.nickname || 'Integrante'}: +${targetTrip.distance_km} km validados em "${targetTrip.title}".`
+        );
+      }
+      return;
+    }
+
+    await supabase
+      .from('trip_participants')
+      .update({ approval_status: 'approved' })
+      .eq('trip_id', tripId)
+      .eq('user_id', userId);
+  };
+
+  const rejectTripParticipation = async (tripId: string, userId: string) => {
+    if (!isLeader) return;
+
+    setTrips((prev) =>
+      prev.map((t) => {
+        if (t.id !== tripId) return t;
+        return {
+          ...t,
+          pending_participant_ids: (t.pending_participant_ids ?? []).filter(
+            (id) => id !== userId
+          ),
+        };
+      })
+    );
+
+    if (!presentationMode && isSupabaseConfigured) {
+      await supabase
+        .from('trip_participants')
+        .delete()
+        .eq('trip_id', tripId)
+        .eq('user_id', userId);
+    }
+  };
+
+  const removeMember = async (memberId: string) => {
+    if (!isLeader || memberId === currentUser?.id) return;
+
+    setRiders((prev) => prev.filter((r) => r.id !== memberId));
+
+    if (!presentationMode && isSupabaseConfigured) {
+      const { error } = await supabase.from('profiles').delete().eq('id', memberId);
+      if (error) throw error;
+      await refreshData();
+    }
+  };
+
+  const toggleLeaderRole = async (memberId: string) => {
+    if (!isLeader || memberId === currentUser?.id) return;
+
+    const target = riders.find((r) => r.id === memberId);
+    if (!target) return;
+    const nextRole =
+      target.role === 'leader' || target.role === 'admin' ? 'member' : 'leader';
+
+    setRiders((prev) =>
+      prev.map((r) => (r.id === memberId ? { ...r, role: nextRole } : r))
+    );
+
+    if (!presentationMode && isSupabaseConfigured) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ role: nextRole })
+        .eq('id', memberId);
+      if (error) throw error;
+      await refreshData();
+    }
+  };
+
+  const updateContactInfo = async (
+    phone: string,
+    bike?: { brand?: string; model?: string; cc?: number | null }
+  ) => {
+    const cleanPhone = phone.trim();
+    if (!cleanPhone) return;
+
+    if (presentationMode || !isSupabaseConfigured || !sessionUserId) {
+      setRiders((prev) =>
+        prev.map((r) =>
+          r.id === (currentUser?.id ?? DEMO_CURRENT_USER_ID)
+            ? {
+                ...r,
+                phone: cleanPhone,
+                bike_brand: bike?.brand ?? r.bike_brand,
+                bike_model: bike?.model ?? r.bike_model,
+                bike_cc: bike?.cc !== undefined ? bike.cc : r.bike_cc,
+              }
+            : r
+        )
+      );
+      return;
+    }
+
+    const payload: Record<string, string | number | null> = { phone: cleanPhone };
+    if (bike?.brand) payload.bike_brand = bike.brand.trim();
+    if (bike?.model) payload.bike_model = bike.model.trim();
+    if (bike?.cc !== undefined) payload.bike_cc = bike.cc;
+
+    const { error } = await supabase
+      .from('profiles')
+      .update(payload)
+      .eq('id', sessionUserId);
+
+    if (error) throw error;
+    await refreshData();
+  };
+
+  const updateAvatar = async (uri: string | null, mimeType?: string) => {
+    const targetId = currentUser?.id ?? DEMO_CURRENT_USER_ID;
+
+    if (uri === null) {
+      setRiders((prev) =>
+        prev.map((r) => (r.id === targetId ? { ...r, avatar_url: null } : r))
+      );
+      if (!presentationMode && isSupabaseConfigured && sessionUserId) {
+        const { error } = await supabase
+          .from('profiles')
+          .update({ avatar_url: null })
+          .eq('id', sessionUserId);
+        if (error) throw error;
+      }
+      return;
+    }
+
+    let finalUrl = uri;
+    if (!presentationMode && isSupabaseConfigured && sessionUserId && isR2Configured) {
+      const uploaded = await uploadFileToR2(
+        uri,
+        `avatar-${sessionUserId}-${Date.now()}.jpg`,
+        mimeType || 'image/jpeg',
+        'avatars'
+      );
+      finalUrl = uploaded.publicUrl;
+    }
+
+    setRiders((prev) =>
+      prev.map((r) => (r.id === targetId ? { ...r, avatar_url: finalUrl } : r))
+    );
+
+    if (!presentationMode && isSupabaseConfigured && sessionUserId) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ avatar_url: finalUrl })
+        .eq('id', sessionUserId);
+      if (error) throw error;
+      await refreshData();
+    }
+  };
+
+  const updateCoverPhoto = async (uri: string | null, mimeType?: string) => {
+    const targetId = currentUser?.id ?? DEMO_CURRENT_USER_ID;
+
+    if (uri === null) {
+      setRiders((prev) =>
+        prev.map((r) => (r.id === targetId ? { ...r, cover_url: null } : r))
+      );
+      if (!presentationMode && isSupabaseConfigured && sessionUserId) {
+        const { error } = await supabase
+          .from('profiles')
+          .update({ cover_url: null })
+          .eq('id', sessionUserId);
+        if (error) throw error;
+      }
+      return;
+    }
+
+    let finalUrl = uri;
+    if (!presentationMode && isSupabaseConfigured && sessionUserId && isR2Configured) {
+      const uploaded = await uploadFileToR2(
+        uri,
+        `cover-${sessionUserId}-${Date.now()}.jpg`,
+        mimeType || 'image/jpeg',
+        'covers'
+      );
+      finalUrl = uploaded.publicUrl;
+    }
+
+    setRiders((prev) =>
+      prev.map((r) => (r.id === targetId ? { ...r, cover_url: finalUrl } : r))
+    );
+
+    if (!presentationMode && isSupabaseConfigured && sessionUserId) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ cover_url: finalUrl })
+        .eq('id', sessionUserId);
+      if (error) throw error;
+      await refreshData();
+    }
+  };
+
+  const addTripPhotos = async (
+    tripId: string,
+    assets: { uri: string; mimeType?: string }[]
+  ) => {
+    const targetTrip = trips.find((t) => t.id === tripId);
+    const currentCount = targetTrip?.photos?.length ?? 0;
+    const remainingSlots = Math.max(0, MAX_TRIP_PHOTOS - currentCount);
+    const allowedAssets = assets.slice(0, remainingSlots);
+    if (!allowedAssets.length) return;
+
+    const userId = currentUser?.id ?? DEMO_CURRENT_USER_ID;
+    const uploadedUrls: string[] = [];
+
+    for (const asset of allowedAssets) {
+      if (!presentationMode && isSupabaseConfigured && sessionUserId && isR2Configured) {
+        const uploaded = await uploadFileToR2(
+          asset.uri,
+          `trip-${tripId}-${Date.now()}.jpg`,
+          asset.mimeType || 'image/jpeg',
+          'trips'
+        );
+        await supabase.from('trip_media').insert({
+          trip_id: tripId,
+          uploaded_by: userId,
+          r2_key: uploaded.r2Key,
+          public_url: uploaded.publicUrl,
+        });
+        uploadedUrls.push(uploaded.publicUrl);
+      } else {
+        uploadedUrls.push(asset.uri);
+      }
+    }
+
+    setTrips((prev) =>
+      prev.map((t) =>
+        t.id === tripId
+          ? { ...t, photos: [...(t.photos ?? []), ...uploadedUrls] }
+          : t
+      )
+    );
+  };
+
+  const signOut = async () => {
+    if (presentationMode) {
+      await setPresentationMode(false);
+    }
+    if (isSupabaseConfigured) {
+      await supabase.auth.signOut();
+    }
+    setSessionUserId(null);
+  };
+
+  return (
+    <AppContext.Provider
+      value={{
+        theme,
+        colors,
+        toggleTheme,
+        presentationMode,
+        setPresentationMode,
+        isAuthenticated,
+        isLoading,
+        needsPhoneSetup,
+        isLeader,
+        currentUser,
+        riders,
+        places,
+        trips,
+        visibleTrips,
+        riderStats,
+        groupTotalKm,
+        selectedRiderFilter,
+        setSelectedRiderFilter,
+        notificationPrefs,
+        updateNotificationPrefs,
+        sendTestNotification,
+        addTrip,
+        toggleTripVisibility,
+        toggleTripParticipation,
+        approveTripParticipation,
+        rejectTripParticipation,
+        removeMember,
+        toggleLeaderRole,
+        updateContactInfo,
+        updateAvatar,
+        updateCoverPhoto,
+        addTripPhotos,
+        signOut,
+        refreshData,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp deve ser usado dentro de AppProvider');
+  return ctx;
+}
