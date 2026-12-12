@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Modal,
   Pressable,
   StyleSheet,
@@ -11,13 +12,27 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Phone } from 'lucide-react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Clock, Phone, ShieldAlert } from 'lucide-react-native';
 import { BikeSelector } from '../components/BikeSelector';
+import { ForceUpdateScreen } from '../components/ForceUpdateScreen';
 import { AppProvider, useApp } from '../contexts/AppContext';
+import { isSupabaseConfigured, supabase } from '../services/supabase';
+import { APP_VERSION, isVersionOutdated } from '../utils/version';
 
 function RootNavigator() {
-  const { isAuthenticated, isLoading, needsPhoneSetup, updateContactInfo, colors, theme } =
-    useApp();
+  const {
+    isAuthenticated,
+    isLoading,
+    needsPhoneSetup,
+    isDeviceBlocked,
+    isPendingMemberApproval,
+    updateContactInfo,
+    refreshData,
+    signOut,
+    colors,
+    theme,
+  } = useApp();
   const segments = useSegments();
   const router = useRouter();
 
@@ -26,6 +41,47 @@ function RootNavigator() {
   const [bikeModel, setBikeModel] = useState('');
   const [bikeCc, setBikeCc] = useState<number | null>(null);
   const [savingPhone, setSavingPhone] = useState(false);
+
+  const [forceUpdate, setForceUpdate] = useState<{
+    latestVersion: string;
+    downloadUrl: string;
+    message?: string;
+  } | null>(null);
+
+  const checkAppVersion = async () => {
+    if (!isSupabaseConfigured) return;
+    try {
+      const { data } = await supabase
+        .from('app_config')
+        .select('min_version, latest_version, download_url, update_message')
+        .eq('id', 1)
+        .single();
+
+      if (
+        data?.min_version &&
+        Boolean(data?.download_url?.trim()) &&
+        isVersionOutdated(APP_VERSION, data.min_version)
+      ) {
+        setForceUpdate({
+          latestVersion: data.latest_version || data.min_version,
+          downloadUrl: data.download_url.trim(),
+          message: data.update_message || undefined,
+        });
+      } else {
+        setForceUpdate(null);
+      }
+    } catch {
+      // ignora se a tabela ainda não foi criada no Supabase
+    }
+  };
+
+  useEffect(() => {
+    checkAppVersion();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') checkAppVersion();
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (isLoading) return;
@@ -66,17 +122,86 @@ function RootNavigator() {
     );
   }
 
+  if (forceUpdate) {
+    return (
+      <>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <ForceUpdateScreen
+          latestVersion={forceUpdate.latestVersion}
+          downloadUrl={forceUpdate.downloadUrl}
+          message={forceUpdate.message}
+        />
+      </>
+    );
+  }
+
+  if (isAuthenticated && isDeviceBlocked) {
+    return (
+      <View style={[styles.loader, { backgroundColor: colors.bg, padding: 24 }]}>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <ShieldAlert size={48} color={colors.danger} />
+        <Text style={[styles.modalTitle, { color: colors.text, marginTop: 14, textAlign: 'center' }]}>
+          Acesso Bloqueado
+        </Text>
+        <Text style={[styles.modalSub, { color: colors.textMuted }]}>
+          Este dispositivo foi bloqueado pela liderança do Riders Free. Caso acredite que seja um engano, entre em contato com um líder do grupo.
+        </Text>
+        <Pressable
+          style={[styles.saveBtn, { backgroundColor: colors.danger, maxWidth: 260 }]}
+          onPress={signOut}
+        >
+          <Text style={styles.saveBtnText}>Sair</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (isAuthenticated && isPendingMemberApproval) {
+    return (
+      <View style={[styles.loader, { backgroundColor: colors.bg, padding: 24 }]}>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <Clock size={48} color={colors.accent} />
+        <Text style={[styles.modalTitle, { color: colors.text, marginTop: 14, textAlign: 'center' }]}>
+          Cadastro em Análise
+        </Text>
+        <Text style={[styles.modalSub, { color: colors.textMuted }]}>
+          Seu cadastro foi enviado para pré-aprovação da liderança do Riders Free. Assim que um líder aprovar, seu acesso será liberado automaticamente.
+        </Text>
+        <Pressable
+          style={[styles.saveBtn, { backgroundColor: colors.accent, maxWidth: 260 }]}
+          onPress={refreshData}
+        >
+          <Text style={styles.saveBtnText}>Verificar Novamente</Text>
+        </Pressable>
+        <Pressable
+          style={[
+            styles.saveBtn,
+            { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, maxWidth: 260, marginTop: 10 },
+          ]}
+          onPress={signOut}
+        >
+          <Text style={[styles.saveBtnText, { color: colors.text }]}>Sair da Conta</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <>
       <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="login" />
-        <Stack.Screen name="auth/callback" />
         <Stack.Screen name="(tabs)" />
       </Stack>
 
       {/* Obrigatório após login com Google/Facebook caso ainda não tenha telefone no banco */}
-      <Modal visible={needsPhoneSetup} transparent animationType="fade">
+      <Modal
+        visible={needsPhoneSetup}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+      >
         <View style={styles.modalOverlay}>
           <View
             style={[
@@ -139,9 +264,11 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
-    <AppProvider>
-      <RootNavigator />
-    </AppProvider>
+    <SafeAreaProvider>
+      <AppProvider>
+        <RootNavigator />
+      </AppProvider>
+    </SafeAreaProvider>
   );
 }
 

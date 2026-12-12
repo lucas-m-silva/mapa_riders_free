@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Documentação Oficial — Riders Free v1.0.0</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 14mm 14mm 16mm 14mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      color: #0F172A;
+      background: #FFFFFF;
+      margin: 0;
+      padding: 0;
+      line-height: 1.5;
+      font-size: 11pt;
+    }
+    .cover {
+      background: linear-gradient(135deg, #0B1120 0%, #1E3A8A 100%);
+      color: #F8FAFC;
+      border-radius: 16px;
+      padding: 42px 36px;
+      text-align: center;
+      margin-bottom: 24px;
+      page-break-after: always;
+    }
+    .cover-logo {
+      width: 112px;
+      height: 112px;
+      object-fit: contain;
+      background: #0F172A;
+      border-radius: 26px;
+      padding: 12px;
+      border: 2px solid rgba(59, 130, 246, 0.55);
+      margin-bottom: 18px;
+    }
+    .cover h1 {
+      font-size: 28pt;
+      margin: 0 0 8px 0;
+      letter-spacing: 0.5px;
+    }
+    .cover .subtitle {
+      font-size: 13pt;
+      color: #BFDBFE;
+      margin: 0 0 24px 0;
+    }
+    .cover-meta {
+      display: inline-block;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 12px;
+      padding: 14px 24px;
+      text-align: left;
+      font-size: 10pt;
+      margin-top: 12px;
+    }
+    .cover-meta div { margin: 4px 0; }
+    .stack-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-top: 28px;
+      text-align: left;
+    }
+    .stack-item {
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(147, 197, 253, 0.25);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 9.5pt;
+    }
+    .stack-item strong { color: #60A5FA; display: block; margin-bottom: 2px; }
+
+    h2 {
+      color: #1D4ED8;
+      font-size: 15pt;
+      border-bottom: 2px solid #DBEAFE;
+      padding-bottom: 5px;
+      margin: 22px 0 12px 0;
+      page-break-after: avoid;
+    }
+    h3 {
+      color: #0F172A;
+      font-size: 12pt;
+      margin: 14px 0 6px 0;
+      page-break-after: avoid;
+    }
+    p { margin: 6px 0 10px 0; color: #334155; }
+    ul { margin: 6px 0 12px 18px; padding: 0; color: #334155; }
+    li { margin-bottom: 5px; }
+
+    .section {
+      page-break-inside: avoid;
+      margin-bottom: 20px;
+    }
+    .page-break { page-break-before: always; }
+
+    .two-phones {
+      display: flex;
+      justify-content: space-around;
+      gap: 16px;
+      margin: 14px 0;
+      page-break-inside: avoid;
+    }
+    .phone-card {
+      flex: 1;
+      max-width: 245px;
+      text-align: center;
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 10px;
+    }
+    .phone-card img {
+      width: 100%;
+      height: auto;
+      border-radius: 10px;
+      border: 1px solid #CBD5E1;
+      display: block;
+    }
+    .phone-caption {
+      font-size: 9pt;
+      color: #475569;
+      font-weight: 600;
+      margin-top: 8px;
+    }
+
+    .feature-split {
+      display: flex;
+      gap: 18px;
+      align-items: flex-start;
+      margin: 12px 0 18px 0;
+      page-break-inside: avoid;
+    }
+    .feature-text { flex: 1.25; }
+    .feature-img {
+      flex: 0.85;
+      max-width: 225px;
+      text-align: center;
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 8px;
+    }
+    .feature-img img {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid #CBD5E1;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0 16px 0;
+      font-size: 9.5pt;
+      page-break-inside: avoid;
+    }
+    th, td {
+      border: 1px solid #CBD5E1;
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #EFF6FF;
+      color: #1E40AF;
+      font-weight: 700;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 8.5pt;
+      font-weight: 700;
+      background: #DBEAFE;
+      color: #1D4ED8;
+    }
+    .badge-ok { background: #E0F2FE; color: #0369A1; }
+    .callout {
+      background: #EFF6FF;
+      border-left: 4px solid #2563EB;
+      padding: 12px 14px;
+      border-radius: 8px;
+      margin: 12px 0;
+      font-size: 10pt;
+      color: #1E3A8A;
+      page-break-inside: avoid;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- CAPA -->
+  <div class="cover">
+    <img src="../assets/logo-riders-free.png" alt="Logo Riders Free" class="cover-logo" />
+    <h1>Riders Free</h1>
+    <p class="subtitle">Documentação Funcional, Técnica e Manual do Aplicativo</p>
+    <div class="cover-meta">
+      <div><strong>Versão:</strong> 1.0.0</div>
+      <div><strong>Desenvolvedor:</strong> Lucas Mendes</div>
+      <div><strong>Plataforma:</strong> Android (APK) e Web</div>
+      <div><strong>Status de Validação:</strong> Testado sem erros de console ou rede (64/64 HTTP 200)</div>
+    </div>
+
+    <div class="stack-grid">
+      <div class="stack-item">
+        <strong>Frontend Mobile &amp; Web</strong>
+        React Native 0.88 + Expo SDK 58 + Expo Router + TypeScript
+      </div>
+      <div class="stack-item">
+        <strong>Banco de Dados &amp; Auth</strong>
+        Supabase (PostgreSQL + Auth + RLS + Realtime)
+      </div>
+      <div class="stack-item">
+        <strong>Armazenamento de Mídias</strong>
+        Cloudflare R2 + Cloudflare Worker (URLs pré-assinadas HMAC)
+      </div>
+      <div class="stack-item">
+        <strong>Mapas &amp; Roteamento</strong>
+        Leaflet.js + OpenStreetMap + Google Satélite + OSRM + Nominatim
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. LOGIN, CADASTRO E SEGURANÇA DE ACESSO -->
+  <h2>1. Acesso, Cadastro e Pré-Aprovação pela Liderança</h2>
+  <p>
+    O acesso ao aplicativo utiliza autenticação por <strong>E-mail e Senha</strong> via Supabase Auth, sem dependência de provedores externos. Todo novo integrante preenche seus dados completos no cadastro e passa por uma fila de <strong>pré-aprovação da liderança</strong> antes de acessar as informações do grupo.
+  </p>
+  <ul>
+    <li><strong>Cadastro Padronizado de Motos do Brasil:</strong> O piloto escolhe a <em>Marca</em> e o <em>Modelo</em> em uma lista curada de motos vendidas no Brasil; a cilindrada (<code>bike_cc</code>) é preenchida automaticamente em segundo plano para manter os indicadores consistentes.</li>
+    <li><strong>Validação Dupla de Senha e Contato:</strong> Exige confirmação de senha (mínimo 6 caracteres) e número de WhatsApp/contato obrigatório no banco de dados.</li>
+    <li><strong>Bloqueio de Dispositivo (<code>device_id</code>):</strong> Cada aparelho recebe um identificador persistente. Se a liderança recusar um cadastro, o dispositivo é registrado em <code>blocked_devices</code> e impedido de criar novas contas até ser desbloqueado por um líder.</li>
+    <li><strong>Modo Apresentação (Demo):</strong> Permite demonstrar todas as telas com integrantes fictícios, avatares, capas de motos e rotas sem gravar dados no banco de produção.</li>
+  </ul>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/01_login.png" alt="Tela de Login" />
+      <div class="phone-caption">Tela de Login limpa (E-mail/Senha + Modo Demo + Tema Claro/Escuro)</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/02_cadastro.png" alt="Tela de Cadastro" />
+      <div class="phone-caption">Cadastro com Nome, WhatsApp, Marca/Modelo da moto e dupla senha</div>
+    </div>
+  </div>
+
+  <!-- 2. TELA INICIAL: MAPA, FILTROS E DETALHES -->
+  <div class="page-break"></div>
+  <h2>2. Tela Inicial — Mapa, Indicadores e Rotas Calculadas</h2>
+  <p>
+    Ao entrar no aplicativo, a tela inicial abre por padrão na visão <strong>Viagens Oficiais</strong>, exibindo o cabeçalho fixo <strong>Riders Free</strong> (com menu lateral à esquerda e alternância de tema Sol/Lua à direita), o seletor de filtro no topo, os indicadores animados e o mapa interativo.
+  </p>
+  <ul>
+    <li><strong>Filtro de Visualização no Topo:</strong> Alterna entre <em>Viagens Oficiais</em> (1ª opção), <em>Grupo Todo</em> (2ª opção) e cada integrante individualmente no formato <code>Nome - Modelo da Moto</code>.</li>
+    <li><strong>Indicadores Numéricos Animados:</strong> Exibem quilometragem total, quantidade de viagens realizadas e próximas viagens, atualizando com animação suave a cada filtro ou viagem selecionada.</li>
+    <li><strong>Legenda Interativa como Filtro:</strong> Os botões <strong>Realizadas</strong>, <strong>Marcadas</strong> e <strong>Intenções</strong> abaixo do mapa filtram simultaneamente os marcadores, a lista e os números no topo.</li>
+    <li><strong>Seletor Mapa / Satélite e Botão GPS:</strong> Pílula segmentada dentro do mapa (adaptada ao tema claro/escuro) e botão de <strong>Minha Localização (GPS)</strong> logo abaixo dos botões <code>+</code> e <code>-</code> que solicita permissão e centraliza o mapa na posição atual do piloto.</li>
+    <li><strong>Ponto de Partida (Padaria Arte Pão) + Google Maps + WhatsApp:</strong> Ao tocar em qualquer viagem (incluindo expedições com múltiplas paradas), o app calcula o trajeto rodoviário real via OSRM saindo da <strong>Padaria Arte Pão</strong> (Teresina), exibe as fotos (carrossel em tela cheia), mostra os avatares empilhados, oferece o botão <strong>Abrir Rota no Google Maps</strong> (com todos os pontos da rota) e o botão oficial do <strong>WhatsApp</strong> para falar direto com quem organizou.</li>
+  </ul>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/03_home_dark.png" alt="Tela Inicial Modo Escuro" />
+      <div class="phone-caption">Tela Inicial em Modo Escuro (Viagens Oficiais, KPIs animados e Mapa)</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/04_trip_details.png" alt="Detalhes da Viagem" />
+      <div class="phone-caption">Rota da Padaria Arte Pão, Fotos, Avatares, Google Maps e WhatsApp</div>
+    </div>
+  </div>
+
+  <!-- 3. PERFIL DO INTEGRANTE E MENU LATERAL -->
+  <div class="page-break"></div>
+  <h2>3. Perfil do Integrante, Menu Lateral e Controle de Versão</h2>
+
+  <div class="feature-split">
+    <div class="feature-text">
+      <h3>Perfil Completo ao Tocar nos Avatares</h3>
+      <p>
+        Em qualquer viagem (na tela inicial ou em Rotas &amp; Viagens), os participantes confirmados aparecem em <strong>bolinhas sobrepostas com suas fotos de perfil</strong>. Ao tocar nessa área, abre a grade com todos os confirmados; tocando na foto de qualquer piloto (ou diretamente no Ranking), abre o modal de perfil completo contendo:
+      </p>
+      <ul>
+        <li>Foto de capa da moto e avatar circular sobreposto;</li>
+        <li>Nome completo, modelo/cilindrada da moto e selo de <em>Líder</em>;</li>
+        <li>Telefone de contato e botão <strong>Conversar no WhatsApp</strong>;</li>
+        <li>Quilometragem total validada, contagem de realizadas e futuras;</li>
+        <li>Lista de intenções, viagens marcadas e viagens já realizadas.</li>
+      </ul>
+      <h3>Menu Lateral &amp; Atualização Obrigatória</h3>
+      <p>
+        O menu lateral retrátil maximiza a área útil do mapa e exibe no rodapé a <strong>Versão 1.0.0</strong> e o crédito do desenvolvedor (<strong>Lucas Mendes</strong>). Tocar na foto de perfil ou no nome no topo do menu leva diretamente para a tela de <strong>Ajustes</strong>. O item <strong>Liderança</strong> só é exibido para usuários com permissão de líder.
+      </p>
+      <p>
+        Além disso, a tabela <code>app_config</code> no Supabase permite exigir uma versão mínima (<code>min_version</code>): ao lançar um novo APK, versões antigas são bloqueadas automaticamente na tela de <strong>Atualização Obrigatória</strong> com botão direto para o link de download.
+      </p>
+    </div>
+  </div>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/05_rider_profile.png" alt="Modal de Perfil do Integrante" />
+      <div class="phone-caption">Perfil completo do integrante (Capa da moto, Avatar, WhatsApp e KM)</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/06_drawer.png" alt="Menu Lateral" />
+      <div class="phone-caption">Menu lateral com foto de perfil, navegação, versão e desenvolvedor</div>
+    </div>
+  </div>
+
+  <!-- 4. ROTAS & VIAGENS -->
+  <div class="page-break"></div>
+  <h2>4. Rotas &amp; Viagens (Múltiplas Paradas, Datas e Fotos)</h2>
+
+  <div class="feature-split">
+    <div class="feature-text">
+      <p>
+        A aba <strong>Rotas &amp; Viagens</strong> centraliza o histórico e o planejamento das viagens do grupo e individuais.
+      </p>
+      <ul>
+        <li><strong>Busca de Endereço &amp; Seleção no Mapa (com Satélite e GPS):</strong> Ao digitar o destino, o app sugere endereços reais (Nominatim/OSM) e oferece o botão <em>Mapa</em> — com alternância <strong>Mapa / Satélite</strong> e botão de <strong>Minha Localização (GPS)</strong> — para tocar diretamente no ponto desejado, calculando automaticamente a distância ida/volta saindo da Padaria Arte Pão.</li>
+        <li><strong>Múltiplas Paradas (Expedições):</strong> O botão <em>Adicionar Parada / Destino</em> permite encadear vários pontos de parada em uma única expedição, somando todo o percurso automaticamente.</li>
+        <li><strong>Calendário &amp; Horário Estruturados:</strong> Seletores visuais para <em>Data de Ida</em>, <em>Data da Volta</em> e <em>Horário do Ponto de Encontro</em> (evitando erros de digitação), além de campo de <em>Ponto de Encontro</em> e <em>Modalidade</em> (Bate e Volta, Camping, Expedição ou Passeio).</li>
+        <li><strong>Observações Limitadas:</strong> Campo de texto com limite de 500 caracteres e contador em tempo real.</li>
+        <li><strong>Fotos de Comprovação (Máx. 5 fotos):</strong> Viagens realizadas aceitam até 5 fotos comprimidas automaticamente (<code>quality: 0.65</code>) antes do upload para o Cloudflare R2.</li>
+        <li><strong>Presença vs. Solicitação de KM:</strong> Em viagens marcadas/intenções, qualquer integrante confirma participação na hora. Em viagens já realizadas, o botão <em>Eu fui (Solicitar KM)</em> envia o pedido para aprovação da liderança.</li>
+      </ul>
+    </div>
+    <div class="feature-img">
+      <img src="screenshots/07_trips.png" alt="Tela Rotas e Viagens" />
+      <div class="phone-caption">Rotas &amp; Viagens com fotos, privacidade e validação de KM</div>
+    </div>
+  </div>
+
+  <!-- 5. INTEGRANTES E SÉRIE HISTÓRICA -->
+  <h2>5. Integrantes &amp; Série Histórica Anual</h2>
+  <p>
+    A tela <strong>Integrantes</strong> soma apenas viagens realizadas com KM validado pela liderança, exibindo o acumulado geral do grupo, o ranking dos pilotos (clicáveis para abrir o perfil) e a <strong>Série Histórica Anual</strong> com o campeão de cada ano e todas as rotas percorridas por ele.
+  </p>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/08_riders.png" alt="Ranking de Integrantes" />
+      <div class="phone-caption">Ranking geral com avatares, motos, contatos e KM acumulado</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/09_history.png" alt="Série Histórica Anual" />
+      <div class="phone-caption">Série Histórica Anual destacando o campeão e rotas de cada ano</div>
+    </div>
+  </div>
+
+  <!-- 6. LIDERANÇA E AJUSTES -->
+  <div class="page-break"></div>
+  <h2>6. Painel da Liderança &amp; Ajustes do Perfil</h2>
+  <p>
+    O grupo suporta <strong>múltiplos líderes</strong>. Apenas contas com papel <code>leader</code> ou <code>admin</code> visualizam o menu <strong>Liderança</strong> e possuem permissão nas políticas RLS do banco para executar ações administrativas.
+  </p>
+  <ul>
+    <li><strong>Painel da Liderança:</strong> Agendar <em>Viagens Oficiais</em>, aprovar ou recusar <em>Cadastros Pendentes</em> (bloqueando o dispositivo se recusado), desbloquear dispositivos bloqueados, aprovar/recusar <em>Solicitações de KM</em> de viagens realizadas, promover/rebaixar outros líderes e remover integrantes.</li>
+    <li><strong>Ajustes &amp; Perfil (Modo Claro / Sol):</strong> Capa da moto e avatar com ícones discretos de lápis para trocar via Câmera, Galeria ou Remover; edição de telefone e moto; preferências individuais de notificações e switch do Modo Apresentação.</li>
+  </ul>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/10_leaders.png" alt="Painel da Liderança" />
+      <div class="phone-caption">Painel exclusivo da Liderança (Cadastros, KM pendente e Membros)</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/11_settings_light.png" alt="Ajustes em Modo Claro" />
+      <div class="phone-caption">Ajustes em Modo Claro (Capa da moto, Avatar com lápis e Notificações)</div>
+    </div>
+  </div>
+
+  <!-- 7. SISTEMA DE NOTIFICAÇÕES -->
+  <div class="page-break"></div>
+  <h2>7. Como Funcionam as Notificações</h2>
+  <p>
+    O aplicativo utiliza <strong>expo-notifications</strong> combinado com <strong>Supabase Realtime</strong> (tabelas <code>trips</code>, <code>trip_participants</code> e <code>profiles</code>). Cada evento dispara alertas direcionados de acordo com o papel do usuário e as preferências escolhidas em <strong>Ajustes</strong>:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Evento Disparador</th>
+        <th>Quem Recebe</th>
+        <th>Mensagem Exibida</th>
+        <th>Controle em Ajustes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Nova Viagem Oficial do Grupo</strong> (<code>scope = 'group'</code>)</td>
+        <td>Integrantes do grupo</td>
+        <td><em>"Riders Free • Viagem do Grupo (data) — Destino"</em></td>
+        <td>Switch <strong>Viagens do Grupo Todo</strong></td>
+      </tr>
+      <tr>
+        <td><strong>Nova Viagem / Intenção de Integrante</strong> (<code>scope = 'solo'</code> pública)</td>
+        <td>Demais integrantes</td>
+        <td><em>"Riders Free • [Integrante] agendou uma viagem para [data]"</em></td>
+        <td>Switch <strong>Viagens de Integrantes</strong></td>
+      </tr>
+      <tr>
+        <td><strong>Quilometragem Aprovada</strong> (Líder aprova pedido em viagem realizada)</td>
+        <td>Integrante solicitante</td>
+        <td><em>"Riders Free • Quilometragem Aprovada! Sua participação em '[Viagem]' (+XXX km) foi confirmada."</em></td>
+        <td>Ativo automaticamente</td>
+      </tr>
+      <tr>
+        <td><strong>Novo Cadastro Pendente</strong> (<code>approval_status = 'pending'</code>)</td>
+        <td>Apenas Líderes</td>
+        <td><em>"Riders Free • Novo Cadastro Pendente: [Nome] solicitou acesso ao grupo."</em></td>
+        <td>Ativo para líderes</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <strong>Teste rápido no aparelho:</strong> Em <em>Ajustes → Notificações de Viagens</em>, existe o botão <strong>"Testar Notificação no Aparelho"</strong> que solicita permissão do Android e dispara imediatamente uma notificação de exemplo para confirmar o funcionamento no celular.
+  </div>
+
+  <!-- 8. REVISÃO DE SEGURANÇA -->
+  <h2>8. Revisão de Segurança (Auditoria Pré-APK)</h2>
+  <p>
+    Antes da compilação do APK, todo o código-fonte (<code>src/</code>, <code>cloudflare/</code>, <code>supabase/</code> e controle de versão Git) foi auditado para garantir que nenhuma credencial sensível esteja exposta:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Item Verificado</th>
+        <th>Status</th>
+        <th>Detalhes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Chaves privadas no código / APK</td>
+        <td><span class="badge badge-ok">Aprovado</span></td>
+        <td>Nenhuma chave <code>service_role</code>, <code>Secret Access Key</code> do R2, token da Cloudflare (<code>cfat_</code>) ou segredo OAuth existe no código ou no <code>.env</code>.</td>
+      </tr>
+      <tr>
+        <td>Proteção do <code>.env</code> e binários no Git</td>
+        <td><span class="badge badge-ok">Aprovado</span></td>
+        <td><code>.env</code>, <code>*.apk</code>, <code>android/</code> e <code>node_modules/</code> estão bloqueados no <code>.gitignore</code> e ausentes do repositório.</td>
+      </tr>
+      <tr>
+        <td>Isolamento no Banco (Supabase RLS)</td>
+        <td><span class="badge badge-ok">Aprovado</span></td>
+        <td>Row Level Security ativo em 100% das tabelas (<code>profiles</code>, <code>places</code>, <code>trips</code>, <code>trip_participants</code>, <code>trip_media</code>, <code>blocked_devices</code>, <code>app_config</code>). A <code>anon key</code> embutida no APK é pública por design.</td>
+      </tr>
+      <tr>
+        <td>Upload seguro no Cloudflare R2</td>
+        <td><span class="badge badge-ok">Aprovado</span></td>
+        <td>O app nunca acessa o R2 diretamente com chaves S3; utiliza o Worker <code>mapa-riders-free-upload</code> com <code>SIGNING_SECRET</code> criptografado no servidor (sem fallback padrão no código) e expiração de 10 minutos por link.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <strong>Recomendação futura (opcional):</strong> Caso o grupo cresça muito, recomenda-se adicionar validação do token JWT do Supabase dentro do Cloudflare Worker <code>/presign</code> para impedir solicitações de upload fora de usuários autenticados, e configurar um limite máximo de 5 MB por requisição no Worker.
+  </div>
+
+</body>
+</html>

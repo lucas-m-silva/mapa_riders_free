@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { User, X } from 'lucide-react-native';
 import { useApp } from '../contexts/AppContext';
-import { RiderProfile } from '../types/models';
+import { RiderProfile, toImageSource } from '../types/models';
 import { RiderProfileModal } from './RiderProfileModal';
 
 interface ParticipantsPreviewProps {
@@ -51,7 +51,7 @@ export function ParticipantsPreview({
             >
               {person.avatar_url ? (
                 <Image
-                  source={{ uri: person.avatar_url }}
+                  source={toImageSource(person.avatar_url)}
                   style={styles.stackImg}
                 />
               ) : (
@@ -83,7 +83,13 @@ export function ParticipantsPreview({
       </Pressable>
 
       {/* Modal com a foto e o nome de todos os confirmados */}
-      <Modal visible={listOpen} transparent animationType="fade">
+      <Modal
+        visible={listOpen}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+      >
         <Pressable
           style={styles.modalOverlay}
           onPress={() => setListOpen(false)}
@@ -125,7 +131,7 @@ export function ParticipantsPreview({
                     >
                       {person.avatar_url ? (
                         <Image
-                          source={{ uri: person.avatar_url }}
+                          source={toImageSource(person.avatar_url)}
                           style={styles.gridAvatar}
                         />
                       ) : (

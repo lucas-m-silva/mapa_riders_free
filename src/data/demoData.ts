@@ -2,72 +2,112 @@ import { Place, RiderProfile, Trip } from '../types/models';
 
 export const DEMO_CURRENT_USER_ID = 'demo-rider-1';
 
+const AVATAR_LUCAS = require('../../assets/demo/avatar-lucas.jpg');
+const AVATAR_RAFA = require('../../assets/demo/avatar-rafa.jpg');
+const AVATAR_CAMI = require('../../assets/demo/avatar-cami.jpg');
+const AVATAR_BRUNO = require('../../assets/demo/avatar-bruno.jpg');
+const AVATAR_MARI = require('../../assets/demo/avatar-mari.jpg');
+const AVATAR_THIAGO = require('../../assets/demo/avatar-thiago.jpg');
+
+const COVER_CB500X = require('../../assets/demo/cover-cb500x.jpg');
+const COVER_TRACER = require('../../assets/demo/cover-tracer.jpg');
+const COVER_GS310 = require('../../assets/demo/cover-gs310.jpg');
+const COVER_HIMALAYAN = require('../../assets/demo/cover-himalayan.jpg');
+const COVER_MT03 = require('../../assets/demo/cover-mt03.jpg');
+const COVER_TIGER = require('../../assets/demo/cover-tiger.jpg');
+
 export const DEMO_RIDERS: RiderProfile[] = [
   {
     id: 'demo-rider-1',
     full_name: 'Lucas Mendes',
     nickname: 'Lucas',
     phone: '(86) 99912-3456',
-    avatar_url: 'https://ui-avatars.com/api/?name=Lucas+Mendes&background=2563EB&color=fff&size=160',
+    avatar_url: AVATAR_LUCAS,
+    cover_url: COVER_CB500X,
     bike_brand: 'Honda',
     bike_model: 'CB 500X',
     bike_cc: 500,
     role: 'leader',
+    approval_status: 'approved',
   },
   {
     id: 'demo-rider-2',
     full_name: 'Rafael Oliveira',
     nickname: 'Rafa',
     phone: '(86) 99844-1122',
-    avatar_url: 'https://ui-avatars.com/api/?name=Rafael+Oliveira&background=0EA5E9&color=fff&size=160',
+    avatar_url: AVATAR_RAFA,
+    cover_url: COVER_TRACER,
     bike_brand: 'Yamaha',
     bike_model: 'Tracer 900 GT',
     bike_cc: 900,
     role: 'leader',
+    approval_status: 'approved',
   },
   {
     id: 'demo-rider-3',
     full_name: 'Camila Costa',
     nickname: 'Cami',
     phone: '(86) 99988-7766',
-    avatar_url: 'https://ui-avatars.com/api/?name=Camila+Costa&background=9333EA&color=fff&size=160',
+    avatar_url: AVATAR_CAMI,
+    cover_url: COVER_GS310,
     bike_brand: 'BMW',
     bike_model: 'G 310 GS',
     bike_cc: 310,
     role: 'member',
+    approval_status: 'approved',
   },
   {
     id: 'demo-rider-4',
     full_name: 'Bruno Ferreira',
     nickname: 'Brunão',
     phone: '(86) 99755-4433',
-    avatar_url: 'https://ui-avatars.com/api/?name=Bruno+Ferreira&background=0284C7&color=fff&size=160',
+    avatar_url: AVATAR_BRUNO,
+    cover_url: COVER_HIMALAYAN,
     bike_brand: 'Royal Enfield',
     bike_model: 'Himalayan 411',
     bike_cc: 411,
     role: 'member',
+    approval_status: 'approved',
   },
   {
     id: 'demo-rider-5',
     full_name: 'Mariana Alencar',
     nickname: 'Mari',
     phone: '(86) 99621-8890',
-    avatar_url: 'https://ui-avatars.com/api/?name=Mariana+Alencar&background=1D4ED8&color=fff&size=160',
+    avatar_url: AVATAR_MARI,
+    cover_url: COVER_MT03,
     bike_brand: 'Yamaha',
     bike_model: 'MT-03',
     bike_cc: 300,
     role: 'member',
+    approval_status: 'approved',
   },
   {
     id: 'demo-rider-6',
     full_name: 'Thiago Nogueira',
     nickname: 'Thiago',
     phone: '(86) 99510-2030',
-    avatar_url: 'https://ui-avatars.com/api/?name=Thiago+Nogueira&background=0369A1&color=fff&size=160',
+    avatar_url: AVATAR_THIAGO,
+    cover_url: COVER_TIGER,
     bike_brand: 'Triumph',
     bike_model: 'Tiger 900',
     bike_cc: 900,
     role: 'member',
+    approval_status: 'approved',
+  },
+  {
+    id: 'demo-rider-7',
+    full_name: 'Pedro Henrique',
+    nickname: 'Pedrão',
+    phone: '(86) 99402-7711',
+    avatar_url: AVATAR_BRUNO,
+    cover_url: COVER_MT03,
+    bike_brand: 'Honda',
+    bike_model: 'XRE 300 / Sahara 300',
+    bike_cc: 300,
+    role: 'member',
+    approval_status: 'pending',
+    device_id: 'rf-demo-device-07',
   },
 ];
 
@@ -257,11 +297,7 @@ export const DEMO_TRIPS: Trip[] = [
     road_description: 'BR-343 até Piripiri em ótimo estado, subida da serra exige atenção.',
     participant_ids: ['demo-rider-1', 'demo-rider-2', 'demo-rider-3', 'demo-rider-5'],
     pending_participant_ids: ['demo-rider-4'],
-    photos: [
-      'https://picsum.photos/seed/pedro2-1/800/600',
-      'https://picsum.photos/seed/pedro2-2/800/600',
-      'https://picsum.photos/seed/pedro2-3/800/600',
-    ],
+    photos: [COVER_CB500X, COVER_HIMALAYAN, COVER_MT03],
   },
   {
     id: 'trip-2',
@@ -285,10 +321,7 @@ export const DEMO_TRIPS: Trip[] = [
     is_public: true,
     description: 'Expedição oficial de 4 dias passando pela Serra da Capivara e Cânion do Rio Poti.',
     participant_ids: ['demo-rider-1', 'demo-rider-2', 'demo-rider-6'],
-    photos: [
-      'https://picsum.photos/seed/capivara-1/800/600',
-      'https://picsum.photos/seed/canion-2/800/600',
-    ],
+    photos: [COVER_GS310, COVER_TIGER],
   },
   {
     id: 'trip-3',
@@ -309,10 +342,7 @@ export const DEMO_TRIPS: Trip[] = [
     is_public: true,
     description: 'Bate e volta solo de domingo pela manhã.',
     participant_ids: ['demo-rider-4'],
-    photos: [
-      'https://picsum.photos/seed/urubu-1/800/600',
-      'https://picsum.photos/seed/urubu-2/800/600',
-    ],
+    photos: [COVER_HIMALAYAN, COVER_CB500X],
   },
   {
     id: 'trip-4',
@@ -397,10 +427,7 @@ export const DEMO_TRIPS: Trip[] = [
     is_public: true,
     description: 'Viagem oficial do grupo à primeira capital do Piauí em 2025.',
     participant_ids: ['demo-rider-1', 'demo-rider-2'],
-    photos: [
-      'https://picsum.photos/seed/oeiras-1/800/600',
-      'https://picsum.photos/seed/oeiras-2/800/600',
-    ],
+    photos: [COVER_TIGER, COVER_TRACER],
   },
   {
     id: 'trip-2025-2',
@@ -421,9 +448,6 @@ export const DEMO_TRIPS: Trip[] = [
     is_public: true,
     description: 'Camping solo no litoral piauiense em 2025.',
     participant_ids: ['demo-rider-2'],
-    photos: [
-      'https://picsum.photos/seed/barra-1/800/600',
-      'https://picsum.photos/seed/barra-2/800/600',
-    ],
+    photos: [COVER_TRACER, COVER_GS310],
   },
 ];

@@ -5,14 +5,15 @@ import {
   Image,
   Modal,
   Pressable,
-  SafeAreaView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Compass, MapPin, Menu, Moon, Settings, Shield, Sun, Users, X } from 'lucide-react-native';
 import { useApp } from '../../contexts/AppContext';
-import { formatRiderLabel } from '../../types/models';
+import { formatRiderLabel, toImageSource } from '../../types/models';
+import { APP_VERSION } from '../../utils/version';
 
 const BASE_MENU_ITEMS = [
   { label: 'Mapa & Resumo', path: '/(tabs)', match: '/', icon: MapPin },
@@ -23,6 +24,7 @@ const BASE_MENU_ITEMS = [
 
 export default function AppDrawerLayout() {
   const { colors, theme, toggleTheme, currentUser, isLeader } = useApp();
+  const insets = useSafeAreaInsets();
   const menuItems = isLeader
     ? [
         BASE_MENU_ITEMS[0],
@@ -32,6 +34,7 @@ export default function AppDrawerLayout() {
         BASE_MENU_ITEMS[3],
       ]
     : [...BASE_MENU_ITEMS];
+
   const [drawerOpen, setDrawerOpen] = useState(false);
   const slideX = useRef(new Animated.Value(-280)).current;
   const router = useRouter();
@@ -51,12 +54,17 @@ export default function AppDrawerLayout() {
   };
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: colors.bg }]}>
-      {/* Barra superior fixa em todas as telas */}
+    <View style={[styles.root, { backgroundColor: colors.bg, paddingBottom: insets.bottom }]}>
+      {/* Barra superior fixa respeitando a status bar do Android/iOS */}
       <View
         style={[
           styles.header,
-          { backgroundColor: colors.tabBar, borderBottomColor: colors.border },
+          {
+            backgroundColor: colors.tabBar,
+            borderBottomColor: colors.border,
+            paddingTop: insets.top,
+            height: 58 + insets.top,
+          },
         ]}
       >
         <View style={styles.headerLeft}>
@@ -94,10 +102,12 @@ export default function AppDrawerLayout() {
         <Slot />
       </View>
 
-      {/* Menu Lateral (Drawer) */}
+      {/* Menu Lateral (Drawer) cobrindo 100% da altura da tela */}
       <Modal
         visible={drawerOpen}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="none"
         onRequestClose={() => setDrawerOpen(false)}
       >
@@ -108,32 +118,40 @@ export default function AppDrawerLayout() {
               {
                 backgroundColor: colors.card,
                 borderRightColor: colors.border,
+                paddingTop: Math.max(insets.top, 16) + 8,
+                paddingBottom: Math.max(insets.bottom, 16) + 8,
                 transform: [{ translateX: slideX }],
               },
             ]}
           >
             <View style={[styles.drawerHeader, { borderBottomColor: colors.border }]}>
-              <View style={styles.drawerBrand}>
+              <Pressable
+                style={styles.drawerBrand}
+                onPress={() => navigateTo('/(tabs)/settings')}
+              >
                 <View style={styles.logoBadgeDark}>
                   <Image
                     source={
                       currentUser?.avatar_url
-                        ? { uri: currentUser.avatar_url }
+                        ? toImageSource(currentUser.avatar_url)
                         : require('../../../assets/logo-riders-free.png')
                     }
                     style={currentUser?.avatar_url ? styles.drawerAvatar : styles.drawerLogo}
                     resizeMode={currentUser?.avatar_url ? 'cover' : 'contain'}
                   />
                 </View>
-                <View>
+                <View style={{ flexShrink: 1 }}>
                   <Text style={[styles.drawerTitle, { color: colors.text }]}>
                     Riders Free
                   </Text>
-                  <Text style={[styles.drawerSub, { color: colors.textSubtle }]}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.drawerSub, { color: colors.textSubtle }]}
+                  >
                     {formatRiderLabel(currentUser)}
                   </Text>
                 </View>
-              </View>
+              </Pressable>
 
               <Pressable onPress={() => setDrawerOpen(false)}>
                 <X size={20} color={colors.textSubtle} />
@@ -173,6 +191,15 @@ export default function AppDrawerLayout() {
                 );
               })}
             </View>
+
+            <View style={[styles.drawerFooter, { borderTopColor: colors.border }]}>
+              <Text style={[styles.footerVersion, { color: colors.textMuted }]}>
+                Versão {APP_VERSION}
+              </Text>
+              <Text style={[styles.footerDev, { color: colors.textSubtle }]}>
+                Desenvolvido por Lucas Mendes
+              </Text>
+            </View>
           </Animated.View>
 
           <Pressable
@@ -181,14 +208,13 @@ export default function AppDrawerLayout() {
           />
         </View>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: {
-    height: 58,
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -214,16 +240,15 @@ const styles = StyleSheet.create({
   drawerOverlay: {
     flex: 1,
     flexDirection: 'row',
+    backgroundColor: 'rgba(0,0,0,0.45)',
   },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
   },
   drawerPanel: {
-    width: 270,
-    height: '100%',
+    width: 280,
+    alignSelf: 'stretch',
     borderRightWidth: 1,
-    paddingTop: 18,
     paddingHorizontal: 14,
   },
   drawerHeader: {
@@ -233,11 +258,13 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
     marginBottom: 14,
     borderBottomWidth: 1,
+    gap: 8,
   },
   drawerBrand: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
   },
   logoBadgeDark: {
     width: 46,
@@ -247,6 +274,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 4,
+    overflow: 'hidden',
   },
   drawerLogo: {
     width: 38,
@@ -266,6 +294,20 @@ const styles = StyleSheet.create({
   },
   menuList: {
     gap: 6,
+    flex: 1,
+  },
+  drawerFooter: {
+    borderTopWidth: 1,
+    paddingTop: 14,
+    alignItems: 'center',
+    gap: 2,
+  },
+  footerVersion: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  footerDev: {
+    fontSize: 11,
   },
   menuItem: {
     flexDirection: 'row',

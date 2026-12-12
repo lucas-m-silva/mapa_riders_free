@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   bike_model VARCHAR(100),
   bike_cc INT,
   role VARCHAR(20) DEFAULT 'member' CHECK (role IN ('admin', 'leader', 'member')),
+  approval_status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (approval_status IN ('pending', 'approved', 'blocked')),
+  device_id TEXT,
   notify_group_trips BOOLEAN DEFAULT true,
   notify_member_trips BOOLEAN DEFAULT true,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -32,6 +34,31 @@ ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bike_brand VARCHAR(60);
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bike_cc INT;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS notify_group_trips BOOLEAN DEFAULT true;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS notify_member_trips BOOLEAN DEFAULT true;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'approved';
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS device_id TEXT;
+
+ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_approval_status_check;
+ALTER TABLE profiles ADD CONSTRAINT profiles_approval_status_check CHECK (approval_status IN ('pending', 'approved', 'blocked'));
+
+-- Tabela de dispositivos bloqueados pela liderança
+CREATE TABLE IF NOT EXISTS blocked_devices (
+  device_id TEXT PRIMARY KEY,
+  reason TEXT,
+  blocked_by UUID REFERENCES profiles(id) ON DELETE SET NULL,
+  blocked_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE blocked_devices ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Qualquer um verifica bloqueio de dispositivo" ON blocked_devices;
+CREATE POLICY "Qualquer um verifica bloqueio de dispositivo"
+  ON blocked_devices FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Líderes gerenciam dispositivos bloqueados" ON blocked_devices;
+CREATE POLICY "Líderes gerenciam dispositivos bloqueados"
+  ON blocked_devices FOR ALL TO authenticated
+  USING (EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader')))
+  WITH CHECK (EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader')));
 
 -- Atualiza constraint de role para aceitar múltiplos líderes ('leader') além de 'admin' e 'member'
 ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_role_check;
@@ -41,7 +68,7 @@ ALTER TABLE profiles ADD CONSTRAINT profiles_role_check CHECK (role IN ('admin',
 CREATE OR REPLACE FUNCTION handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
-  INSERT INTO public.profiles (id, full_name, nickname, phone, bike_brand, bike_model, bike_cc, avatar_url)
+  INSERT INTO public.profiles (id, full_name, nickname, phone, bike_brand, bike_model, bike_cc, avatar_url, approval_status, device_id)
   VALUES (
     NEW.id,
     COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
@@ -53,7 +80,9 @@ BEGIN
     NEW.raw_user_meta_data->>'bike_brand',
     NEW.raw_user_meta_data->>'bike_model',
     NULLIF(NEW.raw_user_meta_data->>'bike_cc', '')::INT,
-    COALESCE(NEW.raw_user_meta_data->>'avatar_url', NEW.raw_user_meta_data->>'picture')
+    COALESCE(NEW.raw_user_meta_data->>'avatar_url', NEW.raw_user_meta_data->>'picture'),
+    'pending',
+    NEW.raw_user_meta_data->>'device_id'
   )
   ON CONFLICT (id) DO NOTHING;
   RETURN NEW;
@@ -275,6 +304,34 @@ LEFT JOIN trip_participants tp ON tp.user_id = p.id
 LEFT JOIN trips t ON t.id = tp.trip_id
 GROUP BY p.id, p.full_name, p.nickname, p.bike_model;
 
+-- Controle de Versão / Atualização Obrigatória do APK
+CREATE TABLE IF NOT EXISTS app_config (
+  id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  min_version VARCHAR(20) NOT NULL DEFAULT '1.0.0',
+  latest_version VARCHAR(20) NOT NULL DEFAULT '1.0.0',
+  download_url TEXT NOT NULL DEFAULT '',
+  update_message TEXT DEFAULT 'Uma nova versão do Riders Free está disponível. Atualize o aplicativo para continuar usando.',
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE app_config ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Qualquer um lê configuração de versão" ON app_config;
+CREATE POLICY "Qualquer um lê configuração de versão"
+  ON app_config FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Líderes atualizam configuração de versão" ON app_config;
+CREATE POLICY "Líderes atualizam configuração de versão"
+  ON app_config FOR UPDATE TO authenticated
+  USING (EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader')));
+
+INSERT INTO app_config (id, min_version, latest_version, download_url)
+VALUES (1, '1.0.0', '1.0.0', '')
+ON CONFLICT (id) DO UPDATE
+  SET min_version = EXCLUDED.min_version,
+      latest_version = EXCLUDED.latest_version
+  WHERE app_config.download_url = '';
+
 -- Habilita Realtime nas tabelas trips e trip_participants para notificações em tempo real
 DO $$
 BEGIN
@@ -290,6 +347,13 @@ BEGIN
     WHERE pubname = 'supabase_realtime' AND tablename = 'trip_participants'
   ) THEN
     ALTER PUBLICATION supabase_realtime ADD TABLE trip_participants;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime' AND tablename = 'profiles'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE profiles;
   END IF;
 END $$;
 

@@ -32,10 +32,24 @@ export const TRIP_STYLE_LABELS: Record<TripStyle, string> = {
 };
 
 export type UserRole = 'admin' | 'leader' | 'member';
+export type MemberApprovalStatus = 'pending' | 'approved' | 'blocked';
+
+export interface BlockedDevice {
+  device_id: string;
+  reason?: string | null;
+  blocked_at?: string | null;
+}
 
 export interface NotificationPreferences {
   groupTrips: boolean;
   memberTrips: boolean;
+}
+
+export type ImageAsset = string | number;
+
+export function toImageSource(src?: ImageAsset | null) {
+  if (!src) return undefined;
+  return typeof src === 'string' ? { uri: src } : src;
 }
 
 export interface RiderProfile {
@@ -43,12 +57,14 @@ export interface RiderProfile {
   full_name: string;
   nickname: string;
   phone?: string | null;
-  avatar_url?: string | null;
-  cover_url?: string | null;
+  avatar_url?: ImageAsset | null;
+  cover_url?: ImageAsset | null;
   bike_brand?: string | null;
   bike_model?: string | null;
   bike_cc?: number | null;
   role: UserRole;
+  approval_status?: MemberApprovalStatus;
+  device_id?: string | null;
   notify_group_trips?: boolean;
   notify_member_trips?: boolean;
 }
@@ -107,7 +123,7 @@ export interface Trip {
   road_description?: string | null;
   participant_ids: string[];
   pending_participant_ids?: string[];
-  photos?: string[];
+  photos?: ImageAsset[];
 }
 
 export interface RiderKmStats {

@@ -25,12 +25,12 @@ import {
   User,
 } from 'lucide-react-native';
 import { BikeSelector } from '../components/BikeSelector';
-import { GoogleSignInButton } from '../components/SocialBrandButtons';
 import { useApp } from '../contexts/AppContext';
-import { isSupabaseConfigured, signInWithSocialProvider, supabase } from '../services/supabase';
+import { isSupabaseConfigured, supabase } from '../services/supabase';
+import { getDeviceId } from '../utils/deviceId';
 
 export default function LoginScreen() {
-  const { setPresentationMode, colors, theme, toggleTheme } = useApp();
+  const { setPresentationMode, isDeviceBlocked, colors, theme, toggleTheme } = useApp();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [bikeBrand, setBikeBrand] = useState('');
@@ -89,6 +89,13 @@ export default function LoginScreen() {
     }
 
     if (isSignUp) {
+      if (isDeviceBlocked) {
+        showFeedback(
+          'error',
+          'Este dispositivo está bloqueado pela liderança. Não é possível criar novo cadastro.'
+        );
+        return;
+      }
       if (!fullName.trim() || !phone.trim()) {
         showFeedback('error', 'Informe seu nome completo e número de contato/WhatsApp.');
         return;
@@ -110,6 +117,7 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       if (isSignUp) {
+        const deviceId = await getDeviceId();
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
@@ -120,6 +128,7 @@ export default function LoginScreen() {
               bike_brand: bikeBrand,
               bike_model: bikeModel,
               bike_cc: String(bikeCc),
+              device_id: deviceId,
             },
           },
         });
@@ -154,24 +163,6 @@ export default function LoginScreen() {
       showFeedback('error', msg);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleSocial = async () => {
-    setFeedback(null);
-    if (!isSupabaseConfigured) {
-      showFeedback(
-        'error',
-        'Configure o Supabase para usar login com Google, ou entre no Modo Apresentação.'
-      );
-      return;
-    }
-
-    try {
-      await signInWithSocialProvider('google');
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Erro no login com Google.';
-      showFeedback('error', msg);
     }
   };
 
@@ -391,18 +382,6 @@ export default function LoginScreen() {
               {isSignUp ? 'Já tem conta? Fazer login' : 'Não tem conta? Cadastre-se'}
             </Text>
           </Pressable>
-
-          <View style={styles.dividerRow}>
-            <View style={[styles.divider, { backgroundColor: colors.border }]} />
-            <Text style={[styles.dividerText, { color: colors.textSubtle }]}>
-              ou entre com
-            </Text>
-            <View style={[styles.divider, { backgroundColor: colors.border }]} />
-          </View>
-
-          <View style={styles.socialStack}>
-            <GoogleSignInButton onPress={handleSocial} />
-          </View>
 
           <Pressable
             style={[

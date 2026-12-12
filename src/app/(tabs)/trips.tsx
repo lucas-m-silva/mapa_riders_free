@@ -26,6 +26,7 @@ import { useApp } from '../../contexts/AppContext';
 import {
   formatRiderLabel,
   MAX_TRIP_PHOTOS,
+  toImageSource,
   TRIP_STYLE_LABELS,
   TripScope,
   TripStatus,
@@ -281,7 +282,7 @@ export default function TripsScreen() {
                   {trip.photos.map((photoUrl, idx) => (
                     <Image
                       key={`${trip.id}-photo-${idx}`}
-                      source={{ uri: photoUrl }}
+                      source={toImageSource(photoUrl)}
                       style={styles.tripPhoto}
                     />
                   ))}
@@ -437,7 +438,13 @@ export default function TripsScreen() {
         })}
       </ScrollView>
 
-      <Modal visible={modalVisible} animationType="slide" transparent>
+      <Modal
+        visible={modalVisible}
+        animationType="slide"
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+      >
         <View style={styles.modalOverlay}>
           <View
             style={[

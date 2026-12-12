@@ -13,15 +13,15 @@ import {
   Bike,
   Calendar,
   Gauge,
-  MessageCircle,
   Navigation,
   Phone,
   User,
   X,
 } from 'lucide-react-native';
 import { useApp } from '../contexts/AppContext';
-import { formatRiderLabel, RiderProfile } from '../types/models';
+import { formatRiderLabel, RiderProfile, toImageSource } from '../types/models';
 import { formatBrDate } from './DateTimePickerField';
+import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface RiderProfileModalProps {
   rider: RiderProfile | null;
@@ -65,7 +65,13 @@ export function RiderProfileModal({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="slide"
+    >
       <View style={styles.overlay}>
         <View
           style={[
@@ -81,7 +87,7 @@ export function RiderProfileModal({
             {/* Foto de Capa (Moto) */}
             <View style={[styles.coverBox, { backgroundColor: colors.inputBg }]}>
               {rider.cover_url ? (
-                <Image source={{ uri: rider.cover_url }} style={styles.coverImg} />
+                <Image source={toImageSource(rider.cover_url)} style={styles.coverImg} />
               ) : (
                 <View style={styles.coverPlaceholder}>
                   <Bike size={28} color={colors.textSubtle} />
@@ -103,7 +109,7 @@ export function RiderProfileModal({
                 ]}
               >
                 {rider.avatar_url ? (
-                  <Image source={{ uri: rider.avatar_url }} style={styles.avatarImg} />
+                  <Image source={toImageSource(rider.avatar_url)} style={styles.avatarImg} />
                 ) : (
                   <User size={34} color={colors.textSubtle} />
                 )}
@@ -143,7 +149,7 @@ export function RiderProfileModal({
                   onPress={openWhatsApp}
                   style={[styles.whatsBtn, { backgroundColor: colors.accent }]}
                 >
-                  <MessageCircle size={16} color="#fff" />
+                  <WhatsAppIcon size={16} color="#fff" />
                   <Text style={styles.whatsBtnText}>
                     Conversar no WhatsApp
                   </Text>

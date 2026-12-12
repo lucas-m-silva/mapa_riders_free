@@ -30,7 +30,7 @@ import {
 } from 'lucide-react-native';
 import { BikeSelector } from '../../components/BikeSelector';
 import { useApp } from '../../contexts/AppContext';
-import { formatRiderLabel } from '../../types/models';
+import { formatRiderLabel, toImageSource } from '../../types/models';
 
 export default function SettingsScreen() {
   const {
@@ -165,7 +165,7 @@ export default function SettingsScreen() {
       <View style={[styles.profileCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <View style={[styles.coverContainer, { backgroundColor: colors.inputBg }]}>
           {currentUser?.cover_url ? (
-            <Image source={{ uri: currentUser.cover_url }} style={styles.coverImg} />
+            <Image source={toImageSource(currentUser.cover_url)} style={styles.coverImg} />
           ) : (
             <View style={styles.coverPlaceholder}>
               <Bike size={28} color={colors.textSubtle} />
@@ -200,7 +200,7 @@ export default function SettingsScreen() {
               {uploadingTarget === 'avatar' ? (
                 <ActivityIndicator color={colors.accent} />
               ) : currentUser?.avatar_url ? (
-                <Image source={{ uri: currentUser.avatar_url }} style={styles.avatarImg} />
+                <Image source={toImageSource(currentUser.avatar_url)} style={styles.avatarImg} />
               ) : (
                 <User size={34} color={colors.textSubtle} />
               )}
@@ -349,7 +349,13 @@ export default function SettingsScreen() {
       </Pressable>
 
       {/* Modal de Opções da Foto (Câmera / Galeria / Remover) */}
-      <Modal visible={photoMenuTarget !== null} transparent animationType="fade">
+      <Modal
+        visible={photoMenuTarget !== null}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+      >
         <Pressable
           style={styles.modalOverlay}
           onPress={() => setPhotoMenuTarget(null)}

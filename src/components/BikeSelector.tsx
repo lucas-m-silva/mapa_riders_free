@@ -113,7 +113,13 @@ export function BikeSelector({ brand, model, cc, onChange }: BikeSelectorProps) 
       )}
 
       {/* Modal de Seleção */}
-      <Modal visible={pickerType !== null} transparent animationType="fade">
+      <Modal
+        visible={pickerType !== null}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+      >
         <View style={styles.modalOverlay}>
           <View
             style={[

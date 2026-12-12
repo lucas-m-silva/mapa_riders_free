@@ -3,7 +3,7 @@
     "name": "Riders Free",
     "slug": "mapa-riders-free",
     "scheme": "maparidersfree",
-    "version": "2.0.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -26,7 +26,13 @@
     "plugins": [
       "expo-router",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "O Riders Free usa sua localização para mostrar onde você está no mapa."
+        }
+      ]
     ]
   }
 }

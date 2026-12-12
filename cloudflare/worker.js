@@ -35,7 +35,13 @@ export default {
     }
 
     const url = new URL(request.url);
-    const secret = env.SIGNING_SECRET || 'riders-free-default-secret';
+    const secret = env.SIGNING_SECRET;
+    if (!secret) {
+      return new Response('Worker sem SIGNING_SECRET configurado', {
+        status: 500,
+        headers: CORS_HEADERS,
+      });
+    }
     const publicBase = (
       env.R2_PUBLIC_URL || 'https://pub-3d8ba26f1577442b84a21fef0908df33.r2.dev'
     ).replace(/\/$/, '');

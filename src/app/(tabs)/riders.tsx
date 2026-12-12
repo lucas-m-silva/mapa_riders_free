@@ -3,14 +3,14 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { Award, Bike, Calendar, Phone, Trophy, User } from 'lucide-react-native';
 import { RiderProfileModal } from '../../components/RiderProfileModal';
 import { useApp } from '../../contexts/AppContext';
-import { formatRiderLabel, RiderProfile, Trip } from '../../types/models';
+import { formatRiderLabel, ImageAsset, RiderProfile, toImageSource, Trip } from '../../types/models';
 import { formatBrDate } from '../../components/DateTimePickerField';
 
 interface YearlyChampion {
   year: string;
   championId: string;
   championName: string;
-  championAvatar?: string | null;
+  championAvatar?: ImageAsset | null;
   totalKm: number;
   trips: Trip[];
 }
@@ -86,7 +86,12 @@ export default function RidersScreen() {
         </View>
       </View>
 
-      {riderStats.map((rider, index) => {
+      {riderStats
+        .filter((r) => {
+          const p = riders.find((item) => item.id === r.user_id);
+          return p?.approval_status !== 'pending' && p?.approval_status !== 'blocked';
+        })
+        .map((rider, index) => {
         const profile = riders.find((r) => r.id === rider.user_id);
 
         return (
@@ -104,7 +109,7 @@ export default function RidersScreen() {
               </Text>
             </View>
             {profile?.avatar_url ? (
-              <Image source={{ uri: profile.avatar_url }} style={styles.avatarImg} />
+              <Image source={toImageSource(profile.avatar_url)} style={styles.avatarImg} />
             ) : (
               <View
                 style={[
@@ -186,7 +191,7 @@ export default function RidersScreen() {
               <View style={styles.champRow}>
                 {item.championAvatar ? (
                   <Image
-                    source={{ uri: item.championAvatar }}
+                    source={toImageSource(item.championAvatar)}
                     style={styles.champAvatar}
                   />
                 ) : (

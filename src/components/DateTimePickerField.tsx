@@ -100,7 +100,13 @@ export function DatePickerField({ label, value, onChange }: DatePickerFieldProps
         </View>
       </Pressable>
 
-      <Modal visible={open} transparent animationType="fade">
+      <Modal
+        visible={open}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+      >
         <View style={styles.modalOverlay}>
           <View
             style={[
@@ -196,7 +202,13 @@ export function TimePickerField({ label, value, onChange }: TimePickerFieldProps
         </View>
       </Pressable>
 
-      <Modal visible={open} transparent animationType="fade">
+      <Modal
+        visible={open}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+      >
         <View style={styles.modalOverlay}>
           <View
             style={[

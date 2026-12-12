@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Bike, Camera, Check, Phone, Plus, Shield, ShieldCheck, Trash2, X } from 'lucide-react-native';
+import { Ban, Bike, Camera, Check, Phone, Plus, Shield, ShieldCheck, Trash2, Unlock, X } from 'lucide-react-native';
 import {
   DatePickerField,
   formatBrDate,
@@ -37,12 +37,18 @@ export default function LeadersScreen() {
     currentUser,
     riders,
     trips,
+    blockedDevices,
     addTrip,
     approveTripParticipation,
     rejectTripParticipation,
+    approveMember,
+    blockMemberAndDevice,
+    unblockDevice,
     removeMember,
     toggleLeaderRole,
   } = useApp();
+
+  const pendingMembers = riders.filter((r) => r.approval_status === 'pending');
 
   const pendingApprovals = trips.flatMap((trip) =>
     (trip.pending_participant_ids ?? []).map((uid) => ({
@@ -196,6 +202,96 @@ export default function LeadersScreen() {
           <Text style={styles.groupBtnText}>Agendar Viagem Oficial</Text>
         </Pressable>
 
+        {pendingMembers.length > 0 && (
+          <View style={{ marginBottom: 18 }}>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>
+              Cadastros Pendentes ({pendingMembers.length})
+            </Text>
+            {pendingMembers.map((member) => (
+              <View
+                key={`pending-${member.id}`}
+                style={[
+                  styles.memberCard,
+                  { backgroundColor: colors.card, borderColor: colors.warning },
+                ]}
+              >
+                <View style={styles.memberTop}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.memberName, { color: colors.text }]}>
+                      {formatRiderLabel(member, true)}
+                    </Text>
+                    <Text style={[styles.metaText, { color: colors.textMuted, marginTop: 3 }]}>
+                      Tel: {member.phone || 'Não informado'}
+                    </Text>
+                    <Text style={[styles.metaText, { color: colors.textSubtle, marginTop: 2 }]}>
+                      Dispositivo: {member.device_id ? member.device_id.slice(0, 14) : 'Web/N/A'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.actionsCol}>
+                    <Pressable
+                      onPress={() => approveMember(member.id)}
+                      style={[
+                        styles.actionIconBtn,
+                        { backgroundColor: colors.accentSoft, borderColor: colors.success },
+                      ]}
+                    >
+                      <Check size={17} color={colors.success} />
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => blockMemberAndDevice(member.id)}
+                      style={[
+                        styles.actionIconBtn,
+                        { backgroundColor: colors.inputBg, borderColor: colors.danger },
+                      ]}
+                    >
+                      <Ban size={17} color={colors.danger} />
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {blockedDevices.length > 0 && (
+          <View style={{ marginBottom: 18 }}>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>
+              Dispositivos Bloqueados ({blockedDevices.length})
+            </Text>
+            {blockedDevices.map((dev) => (
+              <View
+                key={dev.device_id}
+                style={[
+                  styles.memberCard,
+                  { backgroundColor: colors.card, borderColor: colors.danger },
+                ]}
+              >
+                <View style={styles.memberTop}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.memberName, { color: colors.text }]}>
+                      ID: {dev.device_id}
+                    </Text>
+                    <Text style={[styles.metaText, { color: colors.textSubtle, marginTop: 2 }]}>
+                      {dev.reason || 'Bloqueado pela liderança'}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => unblockDevice(dev.device_id)}
+                    style={[
+                      styles.actionIconBtn,
+                      { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                    ]}
+                  >
+                    <Unlock size={17} color={colors.accent} />
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
         {pendingApprovals.length > 0 && (
           <View style={{ marginBottom: 18 }}>
             <Text style={[styles.sectionTitle, { color: colors.text }]}>
@@ -341,7 +437,13 @@ export default function LeadersScreen() {
         })}
       </ScrollView>
 
-      <Modal visible={modalVisible} animationType="slide" transparent>
+      <Modal
+        visible={modalVisible}
+        animationType="slide"
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+      >
         <View style={styles.modalOverlay}>
           <View
             style={[

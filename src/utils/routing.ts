@@ -1,6 +1,7 @@
 export const TERESINA_COORDS = {
-  latitude: -5.0892,
-  longitude: -42.8019,
+  latitude: -5.1751948,
+  longitude: -42.7929692,
+  name: 'Padaria Arte Pão',
 };
 
 function toRad(deg: number) {
@@ -34,7 +35,8 @@ export async function calculateRouteFromTeresina(
 }
 
 /**
- * Calcula a rota rodoviária encadeada saindo de Teresina passando por todas as paradas.
+ * Calcula a rota rodoviária encadeada saindo da Padaria Arte Pão (Teresina)
+ * passando por todas as paradas cadastradas.
  */
 export async function calculateMultiStopRouteFromTeresina(
   stops: { latitude: number; longitude: number }[]
@@ -78,6 +80,32 @@ export async function calculateMultiStopRouteFromTeresina(
       coordinates: allPoints.map((p) => [p.latitude, p.longitude]),
     };
   }
+}
+
+/**
+ * Monta link oficial de direções no Google Maps partindo da Padaria Arte Pão
+ * e incluindo destino final e todas as paradas intermediárias (expedições).
+ */
+export function buildGoogleMapsRouteUrl(
+  stops: { latitude: number; longitude: number }[]
+): string {
+  if (!stops.length) {
+    return `https://www.google.com/maps/search/?api=1&query=${TERESINA_COORDS.latitude},${TERESINA_COORDS.longitude}`;
+  }
+
+  const origin = `${TERESINA_COORDS.latitude},${TERESINA_COORDS.longitude}`;
+  const destination = `${stops[stops.length - 1].latitude},${stops[stops.length - 1].longitude}`;
+  const waypoints =
+    stops.length > 1
+      ? `&waypoints=${encodeURIComponent(
+          stops
+            .slice(0, -1)
+            .map((s) => `${s.latitude},${s.longitude}`)
+            .join('|')
+        )}`
+      : '';
+
+  return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}${waypoints}&travelmode=driving`;
 }
 
 export function buildWhatsAppUrl(phone: string, tripTitle: string): string {

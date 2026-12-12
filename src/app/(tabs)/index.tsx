@@ -19,7 +19,6 @@ import {
   Eye,
   Filter,
   Gauge,
-  MessageCircle,
   Navigation,
   UserCheck,
   Users,
@@ -29,9 +28,16 @@ import { AnimatedNumber } from '../../components/AnimatedNumber';
 import { formatBrDate } from '../../components/DateTimePickerField';
 import { InteractiveMap } from '../../components/InteractiveMap';
 import { ParticipantsPreview } from '../../components/ParticipantsPreview';
+import { WhatsAppIcon } from '../../components/WhatsAppIcon';
 import { useApp } from '../../contexts/AppContext';
-import { formatRiderLabel, TRIP_STYLE_LABELS, TripStatus } from '../../types/models';
 import {
+  formatRiderLabel,
+  toImageSource,
+  TRIP_STYLE_LABELS,
+  TripStatus,
+} from '../../types/models';
+import {
+  buildGoogleMapsRouteUrl,
   buildWhatsAppUrl,
   calculateMultiStopRouteFromTeresina,
 } from '../../utils/routing';
@@ -56,6 +62,7 @@ export default function RidersFreeHomeScreen() {
   const [routeCoords, setRouteCoords] = useState<[number, number][]>([]);
   const [calculatedTripKm, setCalculatedTripKm] = useState<number | null>(null);
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
+  const [mapDragging, setMapDragging] = useState(false);
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(16)).current;
@@ -193,7 +200,10 @@ export default function RidersFreeHomeScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.bg }]}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        scrollEnabled={!mapDragging}
+        contentContainerStyle={styles.content}
+      >
         <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
           {presentationMode && (
             <View
@@ -284,6 +294,7 @@ export default function RidersFreeHomeScreen() {
             selectedTripId={selectedTripId}
             routeCoordinates={routeCoords}
             onSelectTrip={handleSelectTrip}
+            onInteractionChange={setMapDragging}
             height={340}
           />
 
@@ -332,7 +343,7 @@ export default function RidersFreeHomeScreen() {
                       : ''}
                   </Text>
                   <Text style={[styles.selectedMeta, { color: colors.accent }]}>
-                    Rota calculada (Teresina ida/volta):{' '}
+                    Rota calculada (Padaria Arte Pão ida/volta):{' '}
                     {(calculatedTripKm ?? selectedTrip.distance_km).toLocaleString('pt-BR')} km
                   </Text>
                   {selectedTrip.meeting_point || selectedTrip.meeting_time ? (
@@ -373,7 +384,10 @@ export default function RidersFreeHomeScreen() {
                         key={`sel-photo-${idx}`}
                         onPress={() => setGalleryIndex(idx)}
                       >
-                        <Image source={{ uri: photoUrl }} style={styles.selectedPhotoThumb} />
+                        <Image
+                          source={toImageSource(photoUrl)}
+                          style={styles.selectedPhotoThumb}
+                        />
                       </Pressable>
                     ))}
                   </ScrollView>
@@ -509,6 +523,34 @@ export default function RidersFreeHomeScreen() {
                 </View>
               )}
 
+              {typeof selectedTrip.latitude === 'number' &&
+                typeof selectedTrip.longitude === 'number' && (
+                  <Pressable
+                    style={[
+                      styles.mapsBtn,
+                      { backgroundColor: colors.inputBg, borderColor: colors.accent },
+                    ]}
+                    onPress={() => {
+                      const stops = [
+                        {
+                          latitude: selectedTrip.latitude as number,
+                          longitude: selectedTrip.longitude as number,
+                        },
+                        ...(selectedTrip.waypoints ?? []).map((w) => ({
+                          latitude: w.latitude,
+                          longitude: w.longitude,
+                        })),
+                      ];
+                      Linking.openURL(buildGoogleMapsRouteUrl(stops));
+                    }}
+                  >
+                    <Navigation size={16} color={colors.accent} />
+                    <Text style={[styles.mapsBtnText, { color: colors.accent }]}>
+                      Abrir Rota no Google Maps
+                    </Text>
+                  </Pressable>
+                )}
+
               {selectedAuthor?.phone ? (
                 <Pressable
                   style={styles.whatsBtn}
@@ -518,7 +560,7 @@ export default function RidersFreeHomeScreen() {
                     )
                   }
                 >
-                  <MessageCircle size={17} color="#fff" />
+                  <WhatsAppIcon size={17} color="#fff" />
                   <Text style={styles.whatsBtnText}>
                     Tirar dúvidas no WhatsApp ({selectedAuthor.nickname})
                   </Text>
@@ -598,7 +640,13 @@ export default function RidersFreeHomeScreen() {
       </ScrollView>
 
       {/* Modal do Seletor de Visão */}
-      <Modal visible={filterOpen} transparent animationType="fade">
+      <Modal
+        visible={filterOpen}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+      >
         <Pressable
           style={styles.modalOverlay}
           onPress={() => setFilterOpen(false)}
@@ -632,7 +680,9 @@ export default function RidersFreeHomeScreen() {
             </Text>
 
             <ScrollView style={{ maxHeight: 240 }}>
-              {riders.map((rider) => (
+              {riders
+                .filter((r) => r.approval_status !== 'pending' && r.approval_status !== 'blocked')
+                .map((rider) => (
                 <FilterOption
                   key={rider.id}
                   label={formatRiderLabel(rider)}
@@ -650,6 +700,8 @@ export default function RidersFreeHomeScreen() {
       <Modal
         visible={galleryIndex !== null && Boolean(selectedTrip?.photos?.length)}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="fade"
       >
         <View style={styles.lightboxOverlay}>
@@ -663,7 +715,7 @@ export default function RidersFreeHomeScreen() {
           {selectedTrip?.photos && galleryIndex !== null && (
             <>
               <Image
-                source={{ uri: selectedTrip.photos[galleryIndex] }}
+                source={toImageSource(selectedTrip.photos[galleryIndex])}
                 style={styles.lightboxImg}
                 resizeMode="contain"
               />
@@ -866,6 +918,17 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   confirmBtnText: { fontWeight: '700', fontSize: 13 },
+  mapsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    paddingVertical: 11,
+    marginTop: 12,
+  },
+  mapsBtnText: { fontWeight: '700', fontSize: 13 },
   whatsBtn: {
     flexDirection: 'row',
     alignItems: 'center',

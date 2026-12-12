@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Guia do Usuário — Riders Free</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 14mm 14mm 15mm 14mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      color: #0F172A;
+      background: #FFFFFF;
+      margin: 0;
+      padding: 0;
+      line-height: 1.5;
+      font-size: 11pt;
+    }
+    .cover {
+      background: linear-gradient(135deg, #0B1120 0%, #2563EB 100%);
+      color: #F8FAFC;
+      border-radius: 16px;
+      padding: 48px 32px;
+      text-align: center;
+      margin-bottom: 24px;
+      page-break-after: always;
+    }
+    .cover-logo {
+      width: 118px;
+      height: 118px;
+      object-fit: contain;
+      background: #0F172A;
+      border-radius: 28px;
+      padding: 12px;
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      margin-bottom: 20px;
+    }
+    .cover h1 { font-size: 28pt; margin: 0 0 8px 0; }
+    .cover p { font-size: 13pt; color: #DBEAFE; margin: 0 0 28px 0; }
+    .cover-highlights {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      text-align: left;
+      margin-top: 24px;
+    }
+    .hl-box {
+      background: rgba(15, 23, 42, 0.55);
+      border-radius: 12px;
+      padding: 12px 16px;
+      font-size: 10pt;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+    .hl-box strong { display: block; color: #93C5FD; margin-bottom: 3px; }
+
+    h2 {
+      color: #2563EB;
+      font-size: 15pt;
+      border-bottom: 2px solid #DBEAFE;
+      padding-bottom: 4px;
+      margin: 18px 0 10px 0;
+      page-break-after: avoid;
+    }
+    p { margin: 5px 0 10px 0; color: #334155; }
+    ul { margin: 4px 0 12px 18px; padding: 0; color: #334155; }
+    li { margin-bottom: 5px; }
+    .page-break { page-break-before: always; }
+
+    .two-phones {
+      display: flex;
+      justify-content: space-around;
+      gap: 16px;
+      margin: 12px 0;
+      page-break-inside: avoid;
+    }
+    .phone-card {
+      flex: 1;
+      max-width: 240px;
+      text-align: center;
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 9px;
+    }
+    .phone-card img {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid #CBD5E1;
+      display: block;
+    }
+    .phone-caption {
+      font-size: 9pt;
+      color: #475569;
+      font-weight: 600;
+      margin-top: 7px;
+    }
+    .tip {
+      background: #EFF6FF;
+      border-left: 4px solid #2563EB;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 10pt;
+      color: #1E3A8A;
+      margin: 12px 0;
+      page-break-inside: avoid;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- CAPA SIMPLES -->
+  <div class="cover">
+    <img src="../assets/logo-riders-free.png" alt="Logo Riders Free" class="cover-logo" />
+    <h1>Guia do Aplicativo Riders Free</h1>
+    <p>Tudo o que você encontra no app oficial do grupo</p>
+
+    <div class="cover-highlights">
+      <div class="hl-box">
+        <strong>Mapa &amp; Rotas</strong>
+        Veja viagens oficiais, passeios e expedições com distância calculada e botão direto para o Google Maps.
+      </div>
+      <div class="hl-box">
+        <strong>Presença &amp; Intenções</strong>
+        Confirme presença nos próximos rolês ou marque interesse nas intenções dos colegas.
+      </div>
+      <div class="hl-box">
+        <strong>Ranking &amp; Histórico</strong>
+        Acompanhe sua quilometragem total e veja quem mais rodou em cada ano.
+      </div>
+      <div class="hl-box">
+        <strong>Alertas no Celular</strong>
+        Receba notificações de novas viagens e quando sua quilometragem for validada.
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. ENTRAR E CRIAR CONTA -->
+  <h2>1. Entrar e Criar sua Conta</h2>
+  <ul>
+    <li><strong>Login:</strong> Entre com seu e-mail e senha.</li>
+    <li><strong>Cadastro:</strong> Informe seu nome completo, WhatsApp, escolha a marca e o modelo da sua moto e crie sua senha.</li>
+    <li><strong>Aprovação rápida:</strong> Assim que você se cadastra, os líderes recebem um aviso para liberar o seu acesso ao grupo.</li>
+  </ul>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/01_login.png" alt="Login" />
+      <div class="phone-caption">Tela de entrada</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/02_cadastro.png" alt="Cadastro" />
+      <div class="phone-caption">Criação de conta com moto e contato</div>
+    </div>
+  </div>
+
+  <!-- 2. TELA INICIAL E MAPA -->
+  <div class="page-break"></div>
+  <h2>2. Tela Inicial e Mapa</h2>
+  <ul>
+    <li><strong>Filtro no topo:</strong> Escolha ver <em>Viagens Oficiais</em>, <em>Grupo Todo</em> ou apenas as viagens de um integrante.</li>
+    <li><strong>Números no topo:</strong> Mostram a quilometragem total, viagens realizadas e próximas viagens.</li>
+    <li><strong>Mapa e Botão GPS:</strong> Alterne entre <em>Mapa</em> e <em>Satélite</em> e toque no botão de mira abaixo do <strong>+ / -</strong> para centralizar onde você está.</li>
+    <li><strong>Filtros embaixo do mapa:</strong> Toque em <em>Realizadas</em>, <em>Marcadas</em> ou <em>Intenções</em> para filtrar os pontos.</li>
+    <li><strong>Ao tocar em uma viagem:</strong> Veja a rota a partir da Padaria Arte Pão, as fotos da viagem (toque para ampliar), quem confirmou, botão para <strong>Abrir Rota no Google Maps</strong> e botão do <strong>WhatsApp</strong> para tirar dúvidas.</li>
+  </ul>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/03_home_dark.png" alt="Mapa inicial" />
+      <div class="phone-caption">Resumo, Mapa e Botão GPS</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/04_trip_details.png" alt="Detalhes da viagem" />
+      <div class="phone-caption">Fotos, confirmados, Google Maps e WhatsApp</div>
+    </div>
+  </div>
+
+  <!-- 3. PERFIL E MENU LATERAL -->
+  <div class="page-break"></div>
+  <h2>3. Perfil dos Integrantes e Menu Lateral</h2>
+  <ul>
+    <li><strong>Quem confirmou:</strong> Toque nas bolinhas com as fotos dos participantes para ver todos que confirmaram e toque na foto de qualquer piloto para abrir o perfil dele (moto, capa, WhatsApp, KM e viagens).</li>
+    <li><strong>Menu lateral (☰):</strong> Navegue entre todas as telas. Tocando na sua foto ou nome no topo do menu, você vai direto para <strong>Ajustes</strong>.</li>
+    <li><strong>Tema Claro e Escuro:</strong> Toque no ícone de Sol/Lua no canto superior direito sempre que precisar melhorar a leitura sob o sol na estrada.</li>
+  </ul>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/05_rider_profile.png" alt="Perfil do integrante" />
+      <div class="phone-caption">Perfil do integrante ao tocar na foto</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/06_drawer.png" alt="Menu lateral" />
+      <div class="phone-caption">Menu lateral (toque no perfil para ir a Ajustes)</div>
+    </div>
+  </div>
+
+  <!-- 4. ROTAS & VIAGENS -->
+  <div class="page-break"></div>
+  <h2>4. Cadastrar Rotas, Viagens e Intenções</h2>
+  <ul>
+    <li><strong>Nova Viagem ou Intenção:</strong> Escolha o destino digitando o endereço ou tocando direto no mapa (com opção de <strong>Satélite</strong> e botão de <strong>GPS</strong> para encontrar o local com facilidade).</li>
+    <li><strong>Várias paradas:</strong> Para expedições, toque em <em>+ Adicionar Parada / Destino</em> e monte o roteiro completo.</li>
+    <li><strong>Datas, horário e estilo:</strong> Selecione data de ida, volta, horário, ponto de encontro e modalidade (<em>Bate e Volta, Camping, Expedição ou Passeio</em>).</li>
+    <li><strong>Fotos e Privacidade:</strong> Viagens realizadas permitem anexar até 5 fotos; viagens individuais podem ser deixadas <em>Públicas</em> ou <em>Privadas</em>.</li>
+    <li><strong>Validar KM:</strong> Em viagens realizadas, toque em <em>Eu fui (Solicitar KM)</em> para a liderança confirmar e somar no seu ranking.</li>
+  </ul>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/07_trips.png" alt="Rotas e viagens" />
+      <div class="phone-caption">Lista de viagens, fotos e confirmação</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/12_picker_map.png" alt="Selecionar no mapa" />
+      <div class="phone-caption">Escolha o destino tocando no mapa</div>
+    </div>
+  </div>
+
+  <!-- 5. RANKING, LIDERANÇA E AJUSTES -->
+  <div class="page-break"></div>
+  <h2>5. Ranking, Série Histórica e Ajustes</h2>
+  <ul>
+    <li><strong>Integrantes:</strong> Mostra quem mais rodou no grupo e a <strong>Série Histórica Anual</strong> com o campeão e as viagens de cada ano.</li>
+    <li><strong>Ajustes:</strong> Toque no lápis da capa para colocar a foto da sua moto e no lápis do avatar para trocar sua foto de perfil. Escolha também quais <strong>notificações</strong> deseja receber (viagens do grupo e/ou de integrantes).</li>
+    <li><strong>Liderança (exclusivo para líderes):</strong> Área dedicada para aprovar novos cadastros, validar solicitações de KM, agendar viagens oficiais e gerenciar o grupo.</li>
+  </ul>
+
+  <div class="two-phones">
+    <div class="phone-card">
+      <img src="screenshots/08_riders.png" alt="Ranking" />
+      <div class="phone-caption">Ranking de quilometragem do grupo</div>
+    </div>
+    <div class="phone-card">
+      <img src="screenshots/11_settings_light.png" alt="Ajustes" />
+      <div class="phone-caption">Perfil com foto da moto e notificações</div>
+    </div>
+  </div>
+
+  <div class="tip">
+    <strong>Notificações no seu celular:</strong> Você será avisado sempre que sair uma nova viagem (conforme sua escolha em Ajustes) e também quando a liderança aprovar a quilometragem de uma viagem realizada!
+  </div>
+
+</body>
+</html>

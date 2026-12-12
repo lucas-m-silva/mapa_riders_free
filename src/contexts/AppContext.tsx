@@ -13,7 +13,9 @@ import {
 import { isR2Configured, uploadFileToR2 } from '../services/r2Storage';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { AppColors, DARK_COLORS, LIGHT_COLORS, ThemeMode } from '../theme/colors';
+import { getDeviceId } from '../utils/deviceId';
 import {
+  BlockedDevice,
   MAX_TRIP_PHOTOS,
   NotificationPreferences,
   Place,
@@ -61,6 +63,9 @@ interface AppContextValue {
   isLoading: boolean;
   needsPhoneSetup: boolean;
   isLeader: boolean;
+  isDeviceBlocked: boolean;
+  isPendingMemberApproval: boolean;
+  blockedDevices: BlockedDevice[];
   currentUser: RiderProfile | null;
   riders: RiderProfile[];
   places: Place[];
@@ -78,6 +83,9 @@ interface AppContextValue {
   toggleTripParticipation: (tripId: string) => Promise<void>;
   approveTripParticipation: (tripId: string, userId: string) => Promise<void>;
   rejectTripParticipation: (tripId: string, userId: string) => Promise<void>;
+  approveMember: (memberId: string) => Promise<void>;
+  blockMemberAndDevice: (memberId: string, reason?: string) => Promise<void>;
+  unblockDevice: (deviceId: string) => Promise<void>;
   removeMember: (memberId: string) => Promise<void>;
   toggleLeaderRole: (memberId: string) => Promise<void>;
   updateContactInfo: (
@@ -105,6 +113,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [riders, setRiders] = useState<RiderProfile[]>(DEMO_RIDERS);
   const [places, setPlaces] = useState<Place[]>(DEMO_PLACES);
   const [trips, setTrips] = useState<Trip[]>(DEMO_TRIPS);
+  const [blockedDevices, setBlockedDevices] = useState<BlockedDevice[]>([]);
+  const [localDeviceId, setLocalDeviceId] = useState<string>('');
   const [selectedRiderFilter, setSelectedRiderFilter] = useState<string | 'all'>('group');
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>({
     groupTrips: true,
@@ -123,11 +133,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       try {
-        const [savedMode, savedTheme, savedPrefs] = await Promise.all([
+        const [savedMode, savedTheme, savedPrefs, devId] = await Promise.all([
           AsyncStorage.getItem(PRESENTATION_STORAGE_KEY),
           AsyncStorage.getItem(THEME_STORAGE_KEY),
           AsyncStorage.getItem(NOTIFY_PREFS_STORAGE_KEY),
+          getDeviceId(),
         ]);
+        setLocalDeviceId(devId);
         if (savedMode !== null) {
           setPresentationModeState(savedMode === 'true');
         }
@@ -198,17 +210,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     setIsLoading(true);
     try {
-      const [profilesRes, placesRes, tripsRes, participantsRes, mediaRes] =
+      const [profilesRes, placesRes, tripsRes, participantsRes, mediaRes, blockedRes] =
         await Promise.all([
           supabase.from('profiles').select('*'),
           supabase.from('places').select('*'),
           supabase.from('trips').select('*').order('trip_date', { ascending: false }),
           supabase.from('trip_participants').select('trip_id, user_id, approval_status'),
           supabase.from('trip_media').select('trip_id, public_url'),
+          supabase.from('blocked_devices').select('*'),
         ]);
 
       if (profilesRes.data) setRiders(profilesRes.data as RiderProfile[]);
       if (placesRes.data) setPlaces(placesRes.data as Place[]);
+      if (blockedRes.data) setBlockedDevices(blockedRes.data as BlockedDevice[]);
       if (tripsRes.data) {
         const participantsByTrip = new Map<string, string[]>();
         const pendingByTrip = new Map<string, string[]>();
@@ -300,6 +314,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           refreshData();
         }
       )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'profiles' },
+        (payload) => {
+          const newProfile = payload.new as RiderProfile;
+          const me = ridersRef.current.find((r) => r.id === sessionUserId);
+          const amLeader = me?.role === 'leader' || me?.role === 'admin';
+          if (amLeader && newProfile.approval_status === 'pending') {
+            triggerTripNotification(
+              'Riders Free • Novo Cadastro Pendente',
+              `${newProfile.full_name || 'Novo usuário'} solicitou acesso ao grupo. Abra Liderança para aprovar ou bloquear.`
+            );
+          }
+          refreshData();
+        }
+      )
       .subscribe();
 
     return () => {
@@ -330,6 +360,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const isAuthenticated = presentationMode || Boolean(sessionUserId);
   const isLeader = currentUser?.role === 'leader' || currentUser?.role === 'admin';
+
+  const isDeviceBlocked = Boolean(
+    !presentationMode &&
+      ((localDeviceId &&
+        blockedDevices.some((b) => b.device_id === localDeviceId)) ||
+        currentUser?.approval_status === 'blocked')
+  );
+
+  const isPendingMemberApproval = Boolean(
+    !presentationMode &&
+      sessionUserId &&
+      !isLeader &&
+      currentUser?.approval_status === 'pending'
+  );
 
   const needsPhoneSetup = Boolean(
     !presentationMode &&
@@ -613,6 +657,81 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const approveMember = async (memberId: string) => {
+    if (!isLeader) return;
+    setRiders((prev) =>
+      prev.map((r) =>
+        r.id === memberId ? { ...r, approval_status: 'approved' } : r
+      )
+    );
+    if (!presentationMode && isSupabaseConfigured) {
+      await supabase
+        .from('profiles')
+        .update({ approval_status: 'approved' })
+        .eq('id', memberId);
+      await refreshData();
+    }
+  };
+
+  const blockMemberAndDevice = async (
+    memberId: string,
+    reason = 'Cadastro recusado pela liderança'
+  ) => {
+    if (!isLeader || memberId === currentUser?.id) return;
+    const target = riders.find((r) => r.id === memberId);
+
+    setRiders((prev) =>
+      prev.map((r) =>
+        r.id === memberId ? { ...r, approval_status: 'blocked' } : r
+      )
+    );
+
+    if (target?.device_id) {
+      setBlockedDevices((prev) =>
+        prev.some((b) => b.device_id === target.device_id)
+          ? prev
+          : [...prev, { device_id: target.device_id!, reason }]
+      );
+    }
+
+    if (!presentationMode && isSupabaseConfigured) {
+      await supabase
+        .from('profiles')
+        .update({ approval_status: 'blocked' })
+        .eq('id', memberId);
+
+      if (target?.device_id) {
+        await supabase.from('blocked_devices').upsert({
+          device_id: target.device_id,
+          reason,
+          blocked_by: currentUser?.id ?? null,
+        });
+      }
+      await refreshData();
+    }
+  };
+
+  const unblockDevice = async (deviceId: string) => {
+    if (!isLeader) return;
+    setBlockedDevices((prev) => prev.filter((b) => b.device_id !== deviceId));
+    setRiders((prev) =>
+      prev.map((r) =>
+        r.device_id === deviceId && r.approval_status === 'blocked'
+          ? { ...r, approval_status: 'approved' }
+          : r
+      )
+    );
+
+    if (!presentationMode && isSupabaseConfigured) {
+      await supabase.from('blocked_devices').delete().eq('device_id', deviceId);
+      await supabase
+        .from('profiles')
+        .update({ approval_status: 'approved' })
+        .eq('device_id', deviceId);
+      await refreshData();
+    }
+  };
+
   const removeMember = async (memberId: string) => {
     if (!isLeader || memberId === currentUser?.id) return;
 
@@ -833,6 +952,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         needsPhoneSetup,
         isLeader,
+        isDeviceBlocked,
+        isPendingMemberApproval,
+        blockedDevices,
         currentUser,
         riders,
         places,
@@ -850,6 +972,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         toggleTripParticipation,
         approveTripParticipation,
         rejectTripParticipation,
+        approveMember,
+        blockMemberAndDevice,
+        unblockDevice,
         removeMember,
         toggleLeaderRole,
         updateContactInfo,
