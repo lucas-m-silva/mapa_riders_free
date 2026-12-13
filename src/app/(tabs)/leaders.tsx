@@ -20,6 +20,10 @@ import {
 } from '../../components/DateTimePickerField';
 import { LocationPickerField } from '../../components/LocationPickerField';
 import { RiderProfileModal } from '../../components/RiderProfileModal';
+import {
+  parseCostAmount,
+  TripOptionalDetailsSection,
+} from '../../components/TripOptionalDetailsSection';
 import { useApp } from '../../contexts/AppContext';
 import {
   formatRiderLabel,
@@ -77,6 +81,11 @@ export default function LeadersScreen() {
   const [distanceKm, setDistanceKm] = useState('');
   const [status, setStatus] = useState<TripStatus>('planned');
   const [description, setDescription] = useState('');
+  const [confirmationStartDate, setConfirmationStartDate] = useState('');
+  const [confirmationEndDate, setConfirmationEndDate] = useState('');
+  const [costAmountText, setCostAmountText] = useState('');
+  const [costDescription, setCostDescription] = useState('');
+  const [paymentDeadline, setPaymentDeadline] = useState('');
 
   if (!isLeader) {
     return (
@@ -165,6 +174,14 @@ export default function LeadersScreen() {
       return;
     }
 
+    const parsedCost = status === 'planned' ? parseCostAmount(costAmountText) : 0;
+    if (parsedCost > 0 && !costDescription.trim()) {
+      const msg = 'Quando um valor é informado, o motivo da cobrança é obrigatório.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Motivo obrigatório', msg);
+      return;
+    }
+
     await addTrip({
       title: title.trim(),
       destination_name: destination.trim(),
@@ -182,6 +199,14 @@ export default function LeadersScreen() {
       scope: 'group',
       is_public: true,
       description: description.trim() || undefined,
+      confirmation_start_date:
+        status === 'planned' && confirmationStartDate ? confirmationStartDate : null,
+      confirmation_end_date:
+        status === 'planned' && confirmationEndDate ? confirmationEndDate : null,
+      cost_amount: parsedCost > 0 ? parsedCost : null,
+      cost_description: parsedCost > 0 ? costDescription.trim() : null,
+      payment_deadline:
+        parsedCost > 0 && paymentDeadline ? paymentDeadline : null,
     });
 
     setTitle('');
@@ -193,6 +218,11 @@ export default function LeadersScreen() {
     setMeetingPoint('');
     setDistanceKm('');
     setDescription('');
+    setConfirmationStartDate('');
+    setConfirmationEndDate('');
+    setCostAmountText('');
+    setCostDescription('');
+    setPaymentDeadline('');
     setModalVisible(false);
   };
 
@@ -722,6 +752,18 @@ export default function LeadersScreen() {
                     placeholderTextColor={colors.textSubtle}
                     value={meetingPoint}
                     onChangeText={setMeetingPoint}
+                  />
+                  <TripOptionalDetailsSection
+                    confirmationStartDate={confirmationStartDate}
+                    onChangeConfirmationStart={setConfirmationStartDate}
+                    confirmationEndDate={confirmationEndDate}
+                    onChangeConfirmationEnd={setConfirmationEndDate}
+                    costAmountText={costAmountText}
+                    onChangeCostAmountText={setCostAmountText}
+                    costDescription={costDescription}
+                    onChangeCostDescription={setCostDescription}
+                    paymentDeadline={paymentDeadline}
+                    onChangePaymentDeadline={setPaymentDeadline}
                   />
                 </>
               )}

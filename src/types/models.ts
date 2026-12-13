@@ -124,9 +124,31 @@ export interface Trip {
   is_public: boolean;
   description?: string | null;
   road_description?: string | null;
+  confirmation_start_date?: string | null; // YYYY-MM-DD
+  confirmation_end_date?: string | null; // YYYY-MM-DD
+  cost_amount?: number | null;
+  cost_description?: string | null;
+  payment_deadline?: string | null; // YYYY-MM-DD
   participant_ids: string[];
   pending_participant_ids?: string[];
+  paid_participant_ids?: string[];
   photos?: ImageAsset[];
+}
+
+export function isConfirmationClosed(
+  trip?: Pick<Trip, 'confirmation_end_date'> | null
+): boolean {
+  if (!trip?.confirmation_end_date) return false;
+  const parts = trip.confirmation_end_date.split('-').map((n) => Number(n));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return false;
+  const endOfDay = new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999);
+  return Date.now() > endOfDay.getTime();
+}
+
+export function formatCurrencyBr(value?: number | null): string {
+  const num = Number(value ?? 0);
+  if (!Number.isFinite(num) || num <= 0) return 'R$ 0,00';
+  return `R$ ${num.toFixed(2).replace('.', ',')}`;
 }
 
 export interface RiderKmStats {

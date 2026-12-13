@@ -159,6 +159,11 @@ ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_time VARCHAR(10);
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS meeting_point VARCHAR(180);
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS trip_style VARCHAR(30) DEFAULT 'bate_e_volta';
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS waypoints JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS confirmation_start_date DATE;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS confirmation_end_date DATE;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS cost_amount DECIMAL(10, 2);
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS cost_description TEXT;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS payment_deadline DATE;
 
 -- 4. Participantes da Viagem (permite contabilizar KM por integrante em viagens do grupo)
 CREATE TABLE IF NOT EXISTS trip_participants (
@@ -166,11 +171,13 @@ CREATE TABLE IF NOT EXISTS trip_participants (
   user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
   distance_km_override DECIMAL(10, 2),
   approval_status VARCHAR(20) NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending', 'approved')),
+  has_paid BOOLEAN NOT NULL DEFAULT false,
   confirmed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (trip_id, user_id)
 );
 
 ALTER TABLE trip_participants ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'approved';
+ALTER TABLE trip_participants ADD COLUMN IF NOT EXISTS has_paid BOOLEAN NOT NULL DEFAULT false;
 
 -- 5. Mídias armazenadas no Cloudflare R2
 CREATE TABLE IF NOT EXISTS trip_media (
@@ -308,7 +315,10 @@ CREATE POLICY "Usuário confirma própria participação"
 DROP POLICY IF EXISTS "Líderes aprovam participação" ON trip_participants;
 CREATE POLICY "Líderes aprovam participação"
   ON trip_participants FOR UPDATE TO authenticated
-  USING (EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader')));
+  USING (
+    EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader'))
+    OR EXISTS (SELECT 1 FROM trips t WHERE t.id = trip_id AND t.created_by = auth.uid() AND t.status <> 'completed')
+  );
 DROP POLICY IF EXISTS "Usuário ou líder remove participação" ON trip_participants;
 CREATE POLICY "Usuário ou líder remove participação"
   ON trip_participants FOR DELETE TO authenticated

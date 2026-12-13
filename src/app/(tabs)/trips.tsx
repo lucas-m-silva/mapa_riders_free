@@ -22,9 +22,15 @@ import {
 } from '../../components/DateTimePickerField';
 import { LocationPickerField } from '../../components/LocationPickerField';
 import { ParticipantsPreview } from '../../components/ParticipantsPreview';
+import {
+  parseCostAmount,
+  TripOptionalDetailsSection,
+  TripPaymentAndPeriodBanner,
+} from '../../components/TripOptionalDetailsSection';
 import { useApp } from '../../contexts/AppContext';
 import {
   formatRiderLabel,
+  isConfirmationClosed,
   MAX_TRIP_PHOTOS,
   toImageSource,
   TRIP_STYLE_LABELS,
@@ -49,6 +55,7 @@ export default function TripsScreen() {
     markTripCompleted,
     toggleTripVisibility,
     toggleTripParticipation,
+    toggleParticipantPaid,
     addTripPhotos,
   } = useApp();
   const [modalVisible, setModalVisible] = useState(false);
@@ -71,6 +78,11 @@ export default function TripsScreen() {
   const [scope, setScope] = useState<TripScope>('solo');
   const [isPublic, setIsPublic] = useState(true);
   const [description, setDescription] = useState('');
+  const [confirmationStartDate, setConfirmationStartDate] = useState('');
+  const [confirmationEndDate, setConfirmationEndDate] = useState('');
+  const [costAmountText, setCostAmountText] = useState('');
+  const [costDescription, setCostDescription] = useState('');
+  const [paymentDeadline, setPaymentDeadline] = useState('');
 
   const recalcRouteKm = async (
     mainLat: number | undefined,
@@ -141,6 +153,11 @@ export default function TripsScreen() {
     setScope('solo');
     setIsPublic(true);
     setDescription('');
+    setConfirmationStartDate('');
+    setConfirmationEndDate('');
+    setCostAmountText('');
+    setCostDescription('');
+    setPaymentDeadline('');
   };
 
   const openCreateModal = () => {
@@ -166,6 +183,15 @@ export default function TripsScreen() {
     setScope(trip.scope);
     setIsPublic(trip.is_public);
     setDescription(trip.description || '');
+    setConfirmationStartDate(trip.confirmation_start_date || '');
+    setConfirmationEndDate(trip.confirmation_end_date || '');
+    setCostAmountText(
+      trip.cost_amount && Number(trip.cost_amount) > 0
+        ? String(trip.cost_amount).replace('.', ',')
+        : ''
+    );
+    setCostDescription(trip.cost_description || '');
+    setPaymentDeadline(trip.payment_deadline || '');
     setModalVisible(true);
   };
 
@@ -174,6 +200,14 @@ export default function TripsScreen() {
       const msg = 'Preencha título, destino e data da viagem.';
       if (Platform.OS === 'web') window.alert(msg);
       else Alert.alert('Campos obrigatórios', msg);
+      return;
+    }
+
+    const parsedCost = status === 'planned' ? parseCostAmount(costAmountText) : 0;
+    if (parsedCost > 0 && !costDescription.trim()) {
+      const msg = 'Quando um valor é informado, o motivo da cobrança é obrigatório.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Motivo obrigatório', msg);
       return;
     }
 
@@ -195,6 +229,14 @@ export default function TripsScreen() {
       scope,
       is_public: isPublic,
       description: description.trim() || undefined,
+      confirmation_start_date:
+        status === 'planned' && confirmationStartDate ? confirmationStartDate : null,
+      confirmation_end_date:
+        status === 'planned' && confirmationEndDate ? confirmationEndDate : null,
+      cost_amount: parsedCost > 0 ? parsedCost : null,
+      cost_description: parsedCost > 0 ? costDescription.trim() : null,
+      payment_deadline:
+        parsedCost > 0 && paymentDeadline ? paymentDeadline : null,
     };
 
     if (editingTripId) {
@@ -418,6 +460,11 @@ export default function TripsScreen() {
                 </Text>
               ) : null}
 
+              <TripPaymentAndPeriodBanner
+                trip={trip}
+                currentUserId={currentUser?.id}
+              />
+
               {trip.photos && trip.photos.length > 0 && (
                 <ScrollView
                   horizontal
@@ -534,49 +581,68 @@ export default function TripsScreen() {
                         ? 'com intenção'
                         : 'confirmados'
                     }`}
+                    hasCost={Boolean(trip.cost_amount && Number(trip.cost_amount) > 0)}
+                    paidParticipantIds={trip.paid_participant_ids ?? []}
+                    canManagePayments={Boolean(isLeader || isOwner)}
+                    onTogglePaid={(uid) => toggleParticipantPaid(trip.id, uid)}
                   />
 
-                  {currentUser && (
-                    <Pressable
-                      onPress={() => toggleTripParticipation(trip.id)}
-                      style={[
-                        styles.partBtn,
-                        {
-                          backgroundColor: trip.participant_ids.includes(currentUser.id)
-                            ? colors.accentSoft
-                            : colors.accent,
-                          borderColor: colors.accent,
-                        },
-                      ]}
-                    >
-                      <UserCheck
-                        size={14}
-                        color={
-                          trip.participant_ids.includes(currentUser.id)
-                            ? colors.accent
-                            : '#fff'
-                        }
-                      />
-                      <Text
+                  {currentUser && (() => {
+                    const userIn = trip.participant_ids.includes(currentUser.id);
+                    const closed =
+                      trip.status === 'planned' && isConfirmationClosed(trip);
+                    const blockedNew = !userIn && closed;
+                    return (
+                      <Pressable
+                        disabled={blockedNew}
+                        onPress={() => toggleTripParticipation(trip.id)}
                         style={[
-                          styles.partBtnText,
+                          styles.partBtn,
                           {
-                            color: trip.participant_ids.includes(currentUser.id)
-                              ? colors.accent
-                              : '#fff',
+                            backgroundColor: blockedNew
+                              ? colors.inputBg
+                              : userIn
+                              ? colors.accentSoft
+                              : colors.accent,
+                            borderColor: blockedNew ? colors.border : colors.accent,
                           },
                         ]}
                       >
-                        {trip.participant_ids.includes(currentUser.id)
-                          ? trip.status === 'intention'
-                            ? 'Intenção Confirmada ✓'
-                            : 'Confirmado ✓'
-                          : trip.status === 'intention'
-                          ? 'Também vou'
-                          : 'Confirmar'}
-                      </Text>
-                    </Pressable>
-                  )}
+                        <UserCheck
+                          size={14}
+                          color={
+                            blockedNew
+                              ? colors.textSubtle
+                              : userIn
+                              ? colors.accent
+                              : '#fff'
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.partBtnText,
+                            {
+                              color: blockedNew
+                                ? colors.textSubtle
+                                : userIn
+                                ? colors.accent
+                                : '#fff',
+                            },
+                          ]}
+                        >
+                          {blockedNew
+                            ? 'Encerrado'
+                            : userIn
+                            ? trip.status === 'intention'
+                              ? 'Intenção Confirmada ✓'
+                              : 'Confirmado ✓'
+                            : trip.status === 'intention'
+                            ? 'Também vou'
+                            : 'Confirmar'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })()}
                 </View>
               )}
             </View>
@@ -825,6 +891,18 @@ export default function TripsScreen() {
                     placeholderTextColor={colors.textSubtle}
                     value={meetingPoint}
                     onChangeText={setMeetingPoint}
+                  />
+                  <TripOptionalDetailsSection
+                    confirmationStartDate={confirmationStartDate}
+                    onChangeConfirmationStart={setConfirmationStartDate}
+                    confirmationEndDate={confirmationEndDate}
+                    onChangeConfirmationEnd={setConfirmationEndDate}
+                    costAmountText={costAmountText}
+                    onChangeCostAmountText={setCostAmountText}
+                    costDescription={costDescription}
+                    onChangeCostDescription={setCostDescription}
+                    paymentDeadline={paymentDeadline}
+                    onChangePaymentDeadline={setPaymentDeadline}
                   />
                 </>
               )}

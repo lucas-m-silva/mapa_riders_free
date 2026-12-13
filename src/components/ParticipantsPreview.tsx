@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { User, X } from 'lucide-react-native';
+import { CheckCircle2, Clock, User, X } from 'lucide-react-native';
 import { useApp } from '../contexts/AppContext';
 import { RiderProfile, toImageSource } from '../types/models';
 import { RiderProfileModal } from './RiderProfileModal';
@@ -16,11 +16,19 @@ import { RiderProfileModal } from './RiderProfileModal';
 interface ParticipantsPreviewProps {
   participantIds: string[];
   label: string;
+  hasCost?: boolean;
+  paidParticipantIds?: string[];
+  canManagePayments?: boolean;
+  onTogglePaid?: (userId: string) => void;
 }
 
 export function ParticipantsPreview({
   participantIds,
   label,
+  hasCost = false,
+  paidParticipantIds = [],
+  canManagePayments = false,
+  onTogglePaid,
 }: ParticipantsPreviewProps) {
   const { colors, riders } = useApp();
   const [listOpen, setListOpen] = useState(false);
@@ -101,59 +109,111 @@ export function ParticipantsPreview({
             ]}
           >
             <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>
-                {label}
-              </Text>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>
+                  {label}
+                </Text>
+                {hasCost && canManagePayments && (
+                  <Text style={{ fontSize: 11, color: colors.accent, fontWeight: '600', marginTop: 2 }}>
+                    Toque no botão de pagamento para marcar quem já pagou
+                  </Text>
+                )}
+              </View>
               <Pressable onPress={() => setListOpen(false)}>
                 <X size={20} color={colors.textSubtle} />
               </Pressable>
             </View>
 
-            <ScrollView style={{ maxHeight: 320 }}>
+            <ScrollView style={{ maxHeight: 360 }}>
               <View style={styles.grid}>
-                {participants.map((person) => (
-                  <Pressable
-                    key={person.id}
-                    onPress={() => {
-                      setListOpen(false);
-                      setSelectedRider(person);
-                    }}
-                    style={[
-                      styles.personCard,
-                      { backgroundColor: colors.inputBg, borderColor: colors.border },
-                    ]}
-                  >
+                {participants.map((person) => {
+                  const isPaid = paidParticipantIds.includes(person.id);
+                  return (
                     <View
+                      key={person.id}
                       style={[
-                        styles.gridAvatarBox,
-                        { backgroundColor: colors.card, borderColor: colors.accent },
+                        styles.personCard,
+                        {
+                          backgroundColor: colors.inputBg,
+                          borderColor:
+                            hasCost && isPaid ? colors.success : colors.border,
+                        },
                       ]}
                     >
-                      {person.avatar_url ? (
-                        <Image
-                          source={toImageSource(person.avatar_url)}
-                          style={styles.gridAvatar}
-                        />
-                      ) : (
-                        <User size={24} color={colors.textSubtle} />
+                      <Pressable
+                        onPress={() => {
+                          setListOpen(false);
+                          setSelectedRider(person);
+                        }}
+                        style={{ alignItems: 'center', width: '100%' }}
+                      >
+                        <View
+                          style={[
+                            styles.gridAvatarBox,
+                            { backgroundColor: colors.card, borderColor: colors.accent },
+                          ]}
+                        >
+                          {person.avatar_url ? (
+                            <Image
+                              source={toImageSource(person.avatar_url)}
+                              style={styles.gridAvatar}
+                            />
+                          ) : (
+                            <User size={24} color={colors.textSubtle} />
+                          )}
+                        </View>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.personName, { color: colors.text }]}
+                        >
+                          {person.full_name}
+                        </Text>
+                        {person.bike_model ? (
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.personBike, { color: colors.textSubtle }]}
+                          >
+                            {person.bike_model}
+                          </Text>
+                        ) : null}
+                      </Pressable>
+
+                      {hasCost && (
+                        <Pressable
+                          disabled={!canManagePayments}
+                          onPress={() => onTogglePaid?.(person.id)}
+                          style={[
+                            styles.payStatusBtn,
+                            {
+                              backgroundColor: isPaid
+                                ? 'rgba(14, 165, 233, 0.16)'
+                                : 'rgba(245, 158, 11, 0.14)',
+                              borderColor: isPaid ? colors.success : colors.warning,
+                            },
+                          ]}
+                        >
+                          {isPaid ? (
+                            <CheckCircle2 size={12} color={colors.success} />
+                          ) : (
+                            <Clock size={12} color={colors.warning} />
+                          )}
+                          <Text
+                            style={[
+                              styles.payStatusText,
+                              { color: isPaid ? colors.success : colors.warning },
+                            ]}
+                          >
+                            {isPaid
+                              ? 'Pago ✓'
+                              : canManagePayments
+                              ? 'Marcar Pago'
+                              : 'Pendente'}
+                          </Text>
+                        </Pressable>
                       )}
                     </View>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.personName, { color: colors.text }]}
-                    >
-                      {person.full_name}
-                    </Text>
-                    {person.bike_model ? (
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.personBike, { color: colors.textSubtle }]}
-                      >
-                        {person.bike_model}
-                      </Text>
-                    ) : null}
-                  </Pressable>
-                ))}
+                  );
+                })}
               </View>
             </ScrollView>
           </View>
@@ -236,4 +296,20 @@ const styles = StyleSheet.create({
   gridAvatar: { width: '100%', height: '100%' },
   personName: { fontSize: 13, fontWeight: '700', textAlign: 'center' },
   personBike: { fontSize: 11, marginTop: 2, textAlign: 'center' },
+  payStatusBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    marginTop: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    width: '100%',
+  },
+  payStatusText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
 });

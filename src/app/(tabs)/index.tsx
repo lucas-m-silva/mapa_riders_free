@@ -28,10 +28,12 @@ import { AnimatedNumber } from '../../components/AnimatedNumber';
 import { formatBrDate } from '../../components/DateTimePickerField';
 import { InteractiveMap } from '../../components/InteractiveMap';
 import { ParticipantsPreview } from '../../components/ParticipantsPreview';
+import { TripPaymentAndPeriodBanner } from '../../components/TripOptionalDetailsSection';
 import { WhatsAppIcon } from '../../components/WhatsAppIcon';
 import { useApp } from '../../contexts/AppContext';
 import {
   formatRiderLabel,
+  isConfirmationClosed,
   toImageSource,
   TRIP_STYLE_LABELS,
   TripStatus,
@@ -47,6 +49,7 @@ export default function RidersFreeHomeScreen() {
     colors,
     presentationMode,
     currentUser,
+    isLeader,
     riders,
     visibleTrips,
     riderStats,
@@ -54,6 +57,7 @@ export default function RidersFreeHomeScreen() {
     selectedRiderFilter,
     setSelectedRiderFilter,
     toggleTripParticipation,
+    toggleParticipantPaid,
   } = useApp();
 
   const [filterOpen, setFilterOpen] = useState(false);
@@ -453,6 +457,11 @@ export default function RidersFreeHomeScreen() {
 
               {selectedTrip.status !== 'completed' && (
                 <View style={styles.participationBox}>
+                  <TripPaymentAndPeriodBanner
+                    trip={selectedTrip}
+                    currentUserId={currentUser?.id}
+                  />
+
                   <ParticipantsPreview
                     participantIds={selectedTrip.participant_ids}
                     label={`${selectedTrip.participant_ids.length} ${
@@ -464,49 +473,73 @@ export default function RidersFreeHomeScreen() {
                         ? 'pessoas com intenção'
                         : 'confirmados'
                     }`}
+                    hasCost={Boolean(
+                      selectedTrip.cost_amount && Number(selectedTrip.cost_amount) > 0
+                    )}
+                    paidParticipantIds={selectedTrip.paid_participant_ids ?? []}
+                    canManagePayments={Boolean(
+                      isLeader || selectedTrip.created_by === currentUser?.id
+                    )}
+                    onTogglePaid={(uid) => toggleParticipantPaid(selectedTrip.id, uid)}
                   />
 
-                  {currentUser && (
-                    <Pressable
-                      onPress={() => toggleTripParticipation(selectedTrip.id)}
-                      style={[
-                        styles.confirmBtn,
-                        {
-                          backgroundColor: selectedTrip.participant_ids.includes(currentUser.id)
-                            ? colors.accentSoft
-                            : colors.accent,
-                          borderColor: colors.accent,
-                        },
-                      ]}
-                    >
-                      <UserCheck
-                        size={16}
-                        color={
-                          selectedTrip.participant_ids.includes(currentUser.id)
-                            ? colors.accent
-                            : '#fff'
-                        }
-                      />
-                      <Text
+                  {currentUser && (() => {
+                    const userIn = selectedTrip.participant_ids.includes(currentUser.id);
+                    const closed =
+                      selectedTrip.status === 'planned' &&
+                      isConfirmationClosed(selectedTrip);
+                    const blockedNew = !userIn && closed;
+                    return (
+                      <Pressable
+                        disabled={blockedNew}
+                        onPress={() => toggleTripParticipation(selectedTrip.id)}
                         style={[
-                          styles.confirmBtnText,
+                          styles.confirmBtn,
                           {
-                            color: selectedTrip.participant_ids.includes(currentUser.id)
-                              ? colors.accent
-                              : '#fff',
+                            backgroundColor: blockedNew
+                              ? colors.inputBg
+                              : userIn
+                              ? colors.accentSoft
+                              : colors.accent,
+                            borderColor: blockedNew ? colors.border : colors.accent,
                           },
                         ]}
                       >
-                        {selectedTrip.participant_ids.includes(currentUser.id)
-                          ? selectedTrip.status === 'intention'
-                            ? 'Intenção Confirmada ✓'
-                            : 'Presença Confirmada ✓'
-                          : selectedTrip.status === 'intention'
-                          ? 'Também tenho intenção'
-                          : 'Confirmar presença'}
-                      </Text>
-                    </Pressable>
-                  )}
+                        <UserCheck
+                          size={16}
+                          color={
+                            blockedNew
+                              ? colors.textSubtle
+                              : userIn
+                              ? colors.accent
+                              : '#fff'
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.confirmBtnText,
+                            {
+                              color: blockedNew
+                                ? colors.textSubtle
+                                : userIn
+                                ? colors.accent
+                                : '#fff',
+                            },
+                          ]}
+                        >
+                          {blockedNew
+                            ? 'Inscrições encerradas'
+                            : userIn
+                            ? selectedTrip.status === 'intention'
+                              ? 'Intenção Confirmada ✓'
+                              : 'Presença Confirmada ✓'
+                            : selectedTrip.status === 'intention'
+                            ? 'Também tenho intenção'
+                            : 'Confirmar presença'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })()}
                 </View>
               )}
 

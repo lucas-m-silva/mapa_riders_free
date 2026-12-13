@@ -20,7 +20,9 @@ import { getDeviceId } from '../utils/deviceId';
 import { APP_VERSION } from '../utils/version';
 import {
   BlockedDevice,
+  formatCurrencyBr,
   formatRiderLabel,
+  isConfirmationClosed,
   MAX_TRIP_PHOTOS,
   NotificationPreferences,
   Place,
@@ -37,6 +39,7 @@ const PRESENTATION_STORAGE_KEY = '@mapa_riders_free:presentation_mode';
 const THEME_STORAGE_KEY = '@mapa_riders_free:theme_mode';
 const NOTIFY_PREFS_STORAGE_KEY = '@mapa_riders_free:notify_prefs';
 const LAST_RANK_STORAGE_PREFIX = '@mapa_riders_free:last_rank:';
+const PAYMENT_ALERT_STORAGE_PREFIX = '@mapa_riders_free:pay_alert:';
 export const METRICS_ADMIN_USER_ID = 'cdb8de60-19df-4dc3-afbb-b6f50c85a1f4';
 
 export interface CreateTripInput {
@@ -58,6 +61,11 @@ export interface CreateTripInput {
   scope: TripScope;
   is_public: boolean;
   description?: string;
+  confirmation_start_date?: string | null;
+  confirmation_end_date?: string | null;
+  cost_amount?: number | null;
+  cost_description?: string | null;
+  payment_deadline?: string | null;
 }
 
 interface AppContextValue {
@@ -92,6 +100,7 @@ interface AppContextValue {
   markTripCompleted: (tripId: string) => Promise<void>;
   toggleTripVisibility: (tripId: string) => Promise<void>;
   toggleTripParticipation: (tripId: string) => Promise<void>;
+  toggleParticipantPaid: (tripId: string, userId: string) => Promise<void>;
   approveTripParticipation: (tripId: string, userId: string) => Promise<void>;
   rejectTripParticipation: (tripId: string, userId: string) => Promise<void>;
   approveMember: (memberId: string) => Promise<void>;
@@ -247,7 +256,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           supabase.from('profiles').select('*'),
           supabase.from('places').select('*'),
           supabase.from('trips').select('*').order('trip_date', { ascending: false }),
-          supabase.from('trip_participants').select('trip_id, user_id, approval_status'),
+          supabase.from('trip_participants').select('trip_id, user_id, approval_status, has_paid'),
           supabase.from('trip_media').select('trip_id, public_url'),
           supabase.from('blocked_devices').select('*'),
         ]);
@@ -258,8 +267,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (tripsRes.data) {
         const participantsByTrip = new Map<string, string[]>();
         const pendingByTrip = new Map<string, string[]>();
+        const paidByTrip = new Map<string, string[]>();
         (participantsRes.data ?? []).forEach(
-          (row: { trip_id: string; user_id: string; approval_status?: string }) => {
+          (row: {
+            trip_id: string;
+            user_id: string;
+            approval_status?: string;
+            has_paid?: boolean;
+          }) => {
             if (row.approval_status === 'pending') {
               const list = pendingByTrip.get(row.trip_id) ?? [];
               list.push(row.user_id);
@@ -268,6 +283,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               const list = participantsByTrip.get(row.trip_id) ?? [];
               list.push(row.user_id);
               participantsByTrip.set(row.trip_id, list);
+              if (row.has_paid) {
+                const paidList = paidByTrip.get(row.trip_id) ?? [];
+                paidList.push(row.user_id);
+                paidByTrip.set(row.trip_id, paidList);
+              }
             }
           }
         );
@@ -284,8 +304,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           tripsRes.data.map((t: Record<string, unknown>) => ({
             ...(t as unknown as Trip),
             distance_km: Number(t.distance_km ?? 0),
+            cost_amount: t.cost_amount != null ? Number(t.cost_amount) : null,
             participant_ids: participantsByTrip.get(t.id as string) ?? [t.created_by as string],
             pending_participant_ids: pendingByTrip.get(t.id as string) ?? [],
+            paid_participant_ids: paidByTrip.get(t.id as string) ?? [],
             waypoints: Array.isArray(t.waypoints) ? (t.waypoints as TripWaypoint[]) : [],
             photos: photosByTrip.get(t.id as string) ?? [],
           }))
@@ -564,10 +586,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return riderStats.reduce((acc, item) => acc + item.total_km_completed, 0);
   }, [riderStats]);
 
-  // Agenda/atualiza lembretes de viagens oficiais (sempre ativos: 15, 7, 3 e 1 dia antes às 10h)
+  // Agenda/atualiza lembretes de viagens oficiais (respeitando prazo de confirmação) e pagamentos pendentes
   useEffect(() => {
     if (presentationMode || !sessionUserId) return;
-    syncGroupTripReminders(trips, true);
+    syncGroupTripReminders(trips, sessionUserId, true);
+
+    // Alerta imediato (1x por dia por viagem) se o usuário confirmado ainda tiver pagamento pendente perto do prazo
+    const todayKey = new Date().toISOString().slice(0, 10);
+    (async () => {
+      for (const trip of trips) {
+        if (trip.status !== 'planned') continue;
+        const cost = Number(trip.cost_amount ?? 0);
+        if (!Number.isFinite(cost) || cost <= 0) continue;
+        if (!trip.participant_ids.includes(sessionUserId)) continue;
+        if ((trip.paid_participant_ids ?? []).includes(sessionUserId)) continue;
+
+        const refDate = trip.payment_deadline || trip.trip_date;
+        if (!refDate) continue;
+        const parts = refDate.split('-').map(Number);
+        if (parts.length !== 3) continue;
+        const deadlineMs = new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59).getTime();
+        const daysLeft = (deadlineMs - Date.now()) / 86_400_000;
+        if (daysLeft > 5 || daysLeft < -7) continue;
+
+        const alertKey = `${PAYMENT_ALERT_STORAGE_PREFIX}${sessionUserId}:${trip.id}:${todayKey}`;
+        try {
+          const already = await AsyncStorage.getItem(alertKey);
+          if (already) continue;
+          const motivoStr = trip.cost_description?.trim()
+            ? ` (${trip.cost_description.trim()})`
+            : '';
+          await triggerTripNotification(
+            'Riders Free • Pagamento Pendente',
+            `Falta confirmar o pagamento de ${formatCurrencyBr(cost)}${motivoStr} para "${trip.title}" (até ${formatBrDate(refDate)}). Caso já tenha pago, isso pode ser um erro — confirme com o líder!`
+          );
+          await AsyncStorage.setItem(alertKey, '1');
+        } catch {
+          // ignora erro de storage
+        }
+      }
+    })();
   }, [presentationMode, sessionUserId, trips]);
 
   // Detecta quando alguém ultrapassa o usuário logado no ranking de quilometragem
@@ -668,7 +726,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         scope: tripPayload.scope,
         is_public: tripPayload.is_public,
         description: tripPayload.description ?? null,
+        confirmation_start_date: tripPayload.confirmation_start_date ?? null,
+        confirmation_end_date: tripPayload.confirmation_end_date ?? null,
+        cost_amount: tripPayload.cost_amount ?? null,
+        cost_description: tripPayload.cost_description ?? null,
+        payment_deadline: tripPayload.payment_deadline ?? null,
         participant_ids: [userId],
+        paid_participant_ids: [],
         photos: limitedPhotos.map((p) => p.uri),
       };
       setTrips((prev) => [newTrip, ...prev]);
@@ -736,6 +800,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       scope: isLeader ? input.scope : target.scope,
       is_public: input.is_public,
       description: input.description ?? null,
+      confirmation_start_date: input.confirmation_start_date ?? null,
+      confirmation_end_date: input.confirmation_end_date ?? null,
+      cost_amount: input.cost_amount ?? null,
+      cost_description: input.cost_description ?? null,
+      payment_deadline: input.payment_deadline ?? null,
     };
 
     if (presentationMode || !isSupabaseConfigured) {
@@ -875,6 +944,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     const alreadyIn = target.participant_ids.includes(userId);
+    if (!alreadyIn && target.status === 'planned' && isConfirmationClosed(target)) {
+      return;
+    }
     const nextParticipants = alreadyIn
       ? target.participant_ids.filter((id) => id !== userId)
       : [...target.participant_ids, userId];
@@ -898,6 +970,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           user_id: userId,
           approval_status: 'approved',
         });
+      }
+    }
+  };
+
+  const toggleParticipantPaid = async (tripId: string, userId: string) => {
+    const target = trips.find((t) => t.id === tripId);
+    if (!target || !currentUser) return;
+
+    const canManagePayments =
+      isLeader || target.created_by === currentUser.id;
+    if (!canManagePayments) return;
+
+    const alreadyPaid = (target.paid_participant_ids ?? []).includes(userId);
+    const nextPaid = alreadyPaid
+      ? (target.paid_participant_ids ?? []).filter((id) => id !== userId)
+      : [...(target.paid_participant_ids ?? []), userId];
+
+    setTrips((prev) =>
+      prev.map((t) =>
+        t.id === tripId ? { ...t, paid_participant_ids: nextPaid } : t
+      )
+    );
+
+    if (!presentationMode && isSupabaseConfigured) {
+      const { error } = await supabase
+        .from('trip_participants')
+        .update({ has_paid: !alreadyPaid })
+        .eq('trip_id', tripId)
+        .eq('user_id', userId);
+      if (error) {
+        await refreshData();
       }
     }
   };
@@ -1289,6 +1392,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         markTripCompleted,
         toggleTripVisibility,
         toggleTripParticipation,
+        toggleParticipantPaid,
         approveTripParticipation,
         rejectTripParticipation,
         approveMember,

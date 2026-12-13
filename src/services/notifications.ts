@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { formatBrDate } from '../components/DateTimePickerField';
-import { Trip } from '../types/models';
+import { formatCurrencyBr, Trip } from '../types/models';
 
 const REMINDER_OFFSETS: { days: number; label: string; copy: (title: string, brDate: string) => string }[] = [
   {
@@ -91,12 +91,25 @@ function parseTripDateAt10AM(isoDate: string, daysBefore: number): Date | null {
   return dt;
 }
 
+function parseIsoEndOfDay(isoDate: string): Date | null {
+  const parts = isoDate.split('-').map((p) => Number(p));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [year, month, day] = parts;
+  return new Date(year, month - 1, day, 23, 59, 59, 999);
+}
+
 /**
- * Agenda lembretes locais às 10h da manhã para viagens oficiais marcadas
- * do grupo (15 dias, 7 dias, 3 dias e 1 dia antes).
+ * Agenda lembretes locais às 10h da manhã:
+ * 1) Viagens oficiais marcadas do grupo (15, 7, 3 e 1 dia antes).
+ *    - Se houver período de inscrição (`confirmation_end_date`) e o prazo já
+ *      tiver encerrado na data do lembrete, só agenda para quem JÁ confirmou.
+ * 2) Pagamento pendente em viagens marcadas com valor (`cost_amount > 0`) em
+ *    que o usuário está confirmado e ainda não marcado como pago — avisando que
+ *    pode ser um erro de atualização e deve confirmar com o líder.
  */
 export async function syncGroupTripReminders(
   trips: Trip[],
+  currentUserId: string,
   enabled: boolean
 ): Promise<void> {
   if (Platform.OS === 'web') return;
@@ -104,7 +117,10 @@ export async function syncGroupTripReminders(
   try {
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
     for (const item of scheduled) {
-      if (item.content.data?.kind === 'trip_reminder') {
+      if (
+        item.content.data?.kind === 'trip_reminder' ||
+        item.content.data?.kind === 'payment_reminder'
+      ) {
         await Notifications.cancelScheduledNotificationAsync(item.identifier);
       }
     }
@@ -115,22 +131,72 @@ export async function syncGroupTripReminders(
     if (!granted) return;
 
     const now = Date.now();
-    const plannedGroupTrips = trips.filter(
-      (t) => t.scope === 'group' && t.status === 'planned' && t.is_public && t.trip_date
+    const plannedTrips = trips.filter(
+      (t) => t.status === 'planned' && t.is_public && t.trip_date
     );
 
+    // 1) Lembretes de viagens oficiais do grupo (15, 7, 3 e 1 dia antes às 10h)
+    const plannedGroupTrips = plannedTrips.filter((t) => t.scope === 'group');
     for (const trip of plannedGroupTrips) {
       const brDate = formatBrDate(trip.trip_date);
+      const isConfirmed = trip.participant_ids.includes(currentUserId);
+      const confEnd = trip.confirmation_end_date
+        ? parseIsoEndOfDay(trip.confirmation_end_date)
+        : null;
+
       for (const rule of REMINDER_OFFSETS) {
         const triggerDate = parseTripDateAt10AM(trip.trip_date, rule.days);
         if (!triggerDate || triggerDate.getTime() <= now + 60_000) continue;
 
+        // Se o prazo de inscrição já acabou (ou terá acabado na data do lembrete),
+        // não envia para quem NÃO confirmou — apenas para quem está confirmado.
+        if (confEnd && !isConfirmed && triggerDate.getTime() > confEnd.getTime()) {
+          continue;
+        }
+
         await Notifications.scheduleNotificationAsync({
           content: {
             title: `Riders Free • Faltam ${rule.label}!`,
-            body: rule.copy(trip.title, brDate),
+            body: isConfirmed
+              ? `Você está confirmado em "${trip.title}" (${brDate})! Falta ${rule.label} — confira o ponto de encontro.`
+              : rule.copy(trip.title, brDate),
             sound: true,
             data: { kind: 'trip_reminder', tripId: trip.id, daysBefore: rule.days },
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: triggerDate,
+          },
+        });
+      }
+    }
+
+    // 2) Lembretes de pagamento pendente para confirmados (7, 3, 1 e 0 dias antes às 10h)
+    const paymentOffsets = [7, 3, 1, 0];
+    for (const trip of plannedTrips) {
+      const cost = Number(trip.cost_amount ?? 0);
+      if (!Number.isFinite(cost) || cost <= 0) continue;
+      if (!trip.participant_ids.includes(currentUserId)) continue;
+      if ((trip.paid_participant_ids ?? []).includes(currentUserId)) continue;
+
+      const refDate = trip.payment_deadline || trip.trip_date;
+      if (!refDate) continue;
+      const brDeadline = formatBrDate(refDate);
+      const valorStr = formatCurrencyBr(cost);
+      const motivoStr = trip.cost_description?.trim()
+        ? ` (${trip.cost_description.trim()})`
+        : '';
+
+      for (const daysBefore of paymentOffsets) {
+        const triggerDate = parseTripDateAt10AM(refDate, daysBefore);
+        if (!triggerDate || triggerDate.getTime() <= now + 60_000) continue;
+
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Riders Free • Lembrete de Pagamento',
+            body: `Consta pagamento pendente de ${valorStr}${motivoStr} para "${trip.title}" (prazo: ${brDeadline}). Se você já pagou, isso pode ser um erro — confirme com o líder do grupo!`,
+            sound: true,
+            data: { kind: 'payment_reminder', tripId: trip.id, daysBefore },
           },
           trigger: {
             type: Notifications.SchedulableTriggerInputTypes.DATE,
