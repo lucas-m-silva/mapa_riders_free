@@ -12,8 +12,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Phone, ShieldAlert } from 'lucide-react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Menu, Moon, Phone, ShieldAlert, Sun } from 'lucide-react-native';
 import { BikeSelector } from '../components/BikeSelector';
 import { ForceUpdateScreen } from '../components/ForceUpdateScreen';
 import { AppProvider, useApp } from '../contexts/AppContext';
@@ -30,7 +30,9 @@ function RootNavigator() {
     signOut,
     colors,
     theme,
+    toggleTheme,
   } = useApp();
+  const insets = useSafeAreaInsets();
   const segments = useSegments();
   const router = useRouter();
 
@@ -114,8 +116,57 @@ function RootNavigator() {
 
   if (isLoading) {
     return (
-      <View style={[styles.loader, { backgroundColor: colors.bg }]}>
-        <ActivityIndicator size="large" color={colors.accent} />
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <View
+          style={{
+            paddingHorizontal: 14,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+            backgroundColor: colors.tabBar,
+            paddingTop: insets.top,
+            height: 58 + insets.top,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View
+              style={{
+                padding: 8,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.card,
+              }}
+            >
+              <Menu size={20} color={colors.text} />
+            </View>
+            <Text style={{ fontSize: 19, fontWeight: '900', color: colors.text }}>
+              Riders Free
+            </Text>
+          </View>
+          <Pressable
+            onPress={toggleTheme}
+            style={{
+              padding: 8,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: colors.border,
+              backgroundColor: colors.card,
+            }}
+          >
+            {theme === 'dark' ? (
+              <Sun size={18} color={colors.accent} />
+            ) : (
+              <Moon size={18} color={colors.accent} />
+            )}
+          </Pressable>
+        </View>
+        <View style={[styles.loader, { backgroundColor: colors.bg }]}>
+          <ActivityIndicator size="large" color={colors.accent} />
+        </View>
       </View>
     );
   }

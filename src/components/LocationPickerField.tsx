@@ -18,10 +18,86 @@ import { useApp } from '../contexts/AppContext';
 import { calculateRouteFromTeresina, TERESINA_COORDS } from '../utils/routing';
 
 interface NominatimItem {
-  place_id: number;
+  place_id: number | string;
   display_name: string;
   lat: string;
   lon: string;
+}
+
+async function searchPlacesBrazil(clean: string): Promise<NominatimItem[]> {
+  const dedupe = (list: NominatimItem[]) => {
+    const seen = new Set<string>();
+    return list.filter((item) => {
+      const key = item.display_name.trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+
+  // 1) Tenta Nominatim com User-Agent válido (obrigatório no Android/iOS)
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=br&limit=5&q=${encodeURIComponent(
+      clean
+    )}`;
+    const res = await fetch(url, {
+      headers: {
+        'Accept-Language': 'pt-BR',
+        'User-Agent': 'RidersFreeApp/1.0 (https://riders-free.pages.dev)',
+      },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as NominatimItem[];
+      if (Array.isArray(data) && data.length > 0) {
+        return dedupe(data);
+      }
+    }
+  } catch {
+    // fallback abaixo
+  }
+
+  // 2) Fallback: Photon (OpenStreetMap) — excelente compatibilidade no Android APK
+  try {
+    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(
+      clean
+    )}&limit=5&lang=pt`;
+    const res = await fetch(photonUrl);
+    if (res.ok) {
+      const json = (await res.json()) as {
+        features?: {
+          geometry?: { coordinates?: [number, number] };
+          properties?: {
+            osm_id?: number;
+            name?: string;
+            city?: string;
+            state?: string;
+            country?: string;
+          };
+        }[];
+      };
+      const mapped: NominatimItem[] = (json.features ?? [])
+        .filter((f) => f.geometry?.coordinates?.length === 2)
+        .map((f, idx) => {
+          const [lon, lat] = f.geometry!.coordinates!;
+          const p = f.properties ?? {};
+          const parts = [p.name, p.city, p.state, p.country].filter(
+            (v, i, arr) => Boolean(v) && arr.indexOf(v) === i
+          );
+          return {
+            place_id: `ph-${p.osm_id ?? idx}-${lat}`,
+            display_name: parts.join(', '),
+            lat: String(lat),
+            lon: String(lon),
+          };
+        })
+        .filter((item) => item.display_name.length > 0);
+      return dedupe(mapped);
+    }
+  } catch {
+    // ignora
+  }
+
+  return [];
 }
 
 interface LocationPickerFieldProps {
@@ -48,6 +124,8 @@ export function LocationPickerField({
   const [suggestions, setSuggestions] = useState<NominatimItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [mapSearch, setMapSearch] = useState('');
+  const [mapSearching, setMapSearching] = useState(false);
   const skipNextSearchRef = useRef(true);
   const webViewRef = useRef<{ injectJavaScript: (js: string) => void } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -75,29 +153,14 @@ export function LocationPickerField({
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=br&limit=5&q=${encodeURIComponent(
-          clean
-        )}`;
-        const res = await fetch(url, {
-          headers: { 'Accept-Language': 'pt-BR' },
-        });
-        if (res.ok) {
-          const data = (await res.json()) as NominatimItem[];
-          const seen = new Set<string>();
-          const unique = data.filter((item) => {
-            const key = item.display_name.trim().toLowerCase();
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-          });
-          setSuggestions(unique);
-        }
+        const results = await searchPlacesBrazil(clean);
+        setSuggestions(results);
       } catch {
         setSuggestions([]);
       } finally {
         setSearching(false);
       }
-    }, 500);
+    }, 450);
 
     return () => clearTimeout(timer);
   }, [query]);
@@ -118,6 +181,31 @@ export function LocationPickerField({
     setQuery(shortName);
     setSuggestions([]);
     await applyCoordinates(shortName, Number(item.lat), Number(item.lon));
+  };
+
+  const handleMapSearch = async () => {
+    const clean = mapSearch.trim();
+    if (clean.length < 2) return;
+    setMapSearching(true);
+    try {
+      const results = await searchPlacesBrazil(clean);
+      const first = results[0];
+      if (!first) return;
+      const lat = Number(first.lat);
+      const lng = Number(first.lon);
+      if (Platform.OS === 'web') {
+        iframeRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ type: 'focusLocation', lat, lng }),
+          '*'
+        );
+      } else {
+        webViewRef.current?.injectJavaScript(
+          `window.focusLocation && window.focusLocation(${lat}, ${lng}); true;`
+        );
+      }
+    } finally {
+      setMapSearching(false);
+    }
   };
 
   const handleLocateUser = async () => {
@@ -383,10 +471,15 @@ export function LocationPickerField({
       map.flyTo([lat, lng], 15, { duration: 1.0 });
     };
 
+    window.focusLocation = function(lat, lng) {
+      map.flyTo([lat, lng], 13, { duration: 0.9 });
+    };
+
     window.addEventListener('message', function(ev) {
       try {
         const d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
         if (d && d.type === 'userLocation') window.showUserLocation(d.lat, d.lng);
+        else if (d && d.type === 'focusLocation') window.focusLocation(d.lat, d.lng);
       } catch (e) {}
     });
 
@@ -498,6 +591,37 @@ export function LocationPickerField({
               <Pressable onPress={() => setMapModalOpen(false)}>
                 <X size={22} color={colors.textSubtle} />
               </Pressable>
+            </View>
+            <View
+              style={[
+                styles.inputRow,
+                {
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.border,
+                  marginBottom: 10,
+                },
+              ]}
+            >
+              <Search size={15} color={colors.textSubtle} />
+              <TextInput
+                style={[styles.input, { color: colors.text, paddingVertical: 8 }]}
+                placeholder="Buscar cidade no mapa (ex: Pedro II)"
+                placeholderTextColor={colors.textSubtle}
+                value={mapSearch}
+                onChangeText={setMapSearch}
+                onSubmitEditing={handleMapSearch}
+                returnKeyType="search"
+              />
+              {mapSearching ? (
+                <ActivityIndicator size="small" color={colors.accent} />
+              ) : (
+                <Pressable
+                  onPress={handleMapSearch}
+                  style={[styles.mapPickBtn, { backgroundColor: colors.accentSoft }]}
+                >
+                  <Text style={[styles.mapPickText, { color: colors.accent }]}>Ir</Text>
+                </Pressable>
+              )}
             </View>
             <View style={styles.mapFrame}>
               {Platform.OS === 'web' ? (
