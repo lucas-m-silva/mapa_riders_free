@@ -144,7 +144,7 @@ function RootNavigator() {
               <Menu size={20} color={colors.text} />
             </View>
             <Text style={{ fontSize: 19, fontWeight: '900', color: colors.text }}>
-              Riders Free
+              Riders Free Beta
             </Text>
           </View>
           <Pressable

@@ -125,7 +125,9 @@ export function LocationPickerField({
   const [searching, setSearching] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [mapSearch, setMapSearch] = useState('');
+  const [mapSuggestions, setMapSuggestions] = useState<NominatimItem[]>([]);
   const [mapSearching, setMapSearching] = useState(false);
+  const skipNextMapSearchRef = useRef(false);
   const skipNextSearchRef = useRef(true);
   const webViewRef = useRef<{ injectJavaScript: (js: string) => void } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -183,26 +185,62 @@ export function LocationPickerField({
     await applyCoordinates(shortName, Number(item.lat), Number(item.lon));
   };
 
+  useEffect(() => {
+    if (!mapModalOpen) return;
+    if (skipNextMapSearchRef.current) {
+      skipNextMapSearchRef.current = false;
+      return;
+    }
+    const clean = mapSearch.trim();
+    if (clean.length < 3) {
+      setMapSuggestions([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setMapSearching(true);
+      try {
+        const results = await searchPlacesBrazil(clean);
+        setMapSuggestions(results);
+      } catch {
+        setMapSuggestions([]);
+      } finally {
+        setMapSearching(false);
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [mapSearch, mapModalOpen]);
+
+  const focusMapCoords = (lat: number, lng: number) => {
+    if (Platform.OS === 'web') {
+      iframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ type: 'focusLocation', lat, lng }),
+        '*'
+      );
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.focusLocation && window.focusLocation(${lat}, ${lng}); true;`
+      );
+    }
+  };
+
+  const handleSelectMapSuggestion = (item: NominatimItem) => {
+    const shortName = item.display_name.split(',').slice(0, 2).join(', ');
+    skipNextMapSearchRef.current = true;
+    setMapSearch(shortName);
+    setMapSuggestions([]);
+    focusMapCoords(Number(item.lat), Number(item.lon));
+  };
+
   const handleMapSearch = async () => {
     const clean = mapSearch.trim();
     if (clean.length < 2) return;
     setMapSearching(true);
+    setMapSuggestions([]);
     try {
       const results = await searchPlacesBrazil(clean);
       const first = results[0];
       if (!first) return;
-      const lat = Number(first.lat);
-      const lng = Number(first.lon);
-      if (Platform.OS === 'web') {
-        iframeRef.current?.contentWindow?.postMessage(
-          JSON.stringify({ type: 'focusLocation', lat, lng }),
-          '*'
-        );
-      } else {
-        webViewRef.current?.injectJavaScript(
-          `window.focusLocation && window.focusLocation(${lat}, ${lng}); true;`
-        );
-      }
+      focusMapCoords(Number(first.lat), Number(first.lon));
     } finally {
       setMapSearching(false);
     }
@@ -623,6 +661,36 @@ export function LocationPickerField({
                 </Pressable>
               )}
             </View>
+            {mapSuggestions.length > 0 && (
+              <View
+                style={[
+                  styles.suggestionsBox,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor: colors.border,
+                    marginTop: -6,
+                    marginBottom: 10,
+                  },
+                ]}
+              >
+                <ScrollView style={{ maxHeight: 130 }}>
+                  {mapSuggestions.map((item) => (
+                    <Pressable
+                      key={`map-${item.place_id}`}
+                      onPress={() => handleSelectMapSuggestion(item)}
+                      style={[styles.suggestionItem, { borderBottomColor: colors.border }]}
+                    >
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.suggestionText, { color: colors.text }]}
+                      >
+                        {item.display_name}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
             <View style={styles.mapFrame}>
               {Platform.OS === 'web' ? (
                 <iframe

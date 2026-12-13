@@ -81,7 +81,7 @@ export default function AppDrawerLayout() {
             <Menu size={20} color={colors.text} />
           </Pressable>
           <Text style={[styles.headerTitle, { color: colors.text }]}>
-            Riders Free
+            Riders Free Beta
           </Text>
         </View>
 
@@ -242,7 +242,7 @@ export default function AppDrawerLayout() {
 
             <View style={[styles.drawerFooter, { borderTopColor: colors.border }]}>
               <Text style={[styles.footerVersion, { color: colors.textMuted }]}>
-                Versão {APP_VERSION}
+                Versão {APP_VERSION} • Beta
               </Text>
               <Text style={[styles.footerDev, { color: colors.textSubtle }]}>
                 Desenvolvido por Lucas Mendes

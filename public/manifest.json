@@ -1,6 +1,6 @@
 {
-  "name": "Riders Free",
-  "short_name": "Riders Free",
+  "name": "Riders Free Beta",
+  "short_name": "Riders Free Beta",
   "description": "Mapa, rotas, quilometragem e próximas viagens do grupo Riders Free.",
   "start_url": "/",
   "display": "standalone",
