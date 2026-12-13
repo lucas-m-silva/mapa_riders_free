@@ -48,13 +48,14 @@ export function LocationPickerField({
   const [suggestions, setSuggestions] = useState<NominatimItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
-  const skipNextSearchRef = useRef(false);
+  const skipNextSearchRef = useRef(true);
   const webViewRef = useRef<{ injectJavaScript: (js: string) => void } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
     if (destination !== query) {
       skipNextSearchRef.current = true;
+      setSuggestions([]);
       setQuery(destination);
     }
   }, [destination]);
@@ -82,7 +83,14 @@ export function LocationPickerField({
         });
         if (res.ok) {
           const data = (await res.json()) as NominatimItem[];
-          setSuggestions(data);
+          const seen = new Set<string>();
+          const unique = data.filter((item) => {
+            const key = item.display_name.trim().toLowerCase();
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+          setSuggestions(unique);
         }
       } catch {
         setSuggestions([]);

@@ -4,6 +4,7 @@ import { Alert, Platform, StyleSheet, View } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { useApp } from '../contexts/AppContext';
 import { Trip } from '../types/models';
+import { formatBrDate } from './DateTimePickerField';
 import { TERESINA_COORDS } from '../utils/routing';
 
 interface InteractiveMapProps {
@@ -108,7 +109,7 @@ export function InteractiveMap({
     }[] = [];
 
     trips.forEach((t) => {
-      const subtitle = `${t.status === 'completed' ? 'Realizada' : t.status === 'planned' ? 'Marcada' : 'Intenção'} • ${t.distance_km} km • ${t.trip_date}`;
+      const subtitle = `${t.status === 'completed' ? 'Realizada' : t.status === 'planned' ? 'Marcada' : 'Intenção'} • ${t.distance_km} km • ${formatBrDate(t.trip_date)}`;
       const isSelected = t.id === selectedTripId;
 
       if (typeof t.latitude === 'number' && typeof t.longitude === 'number') {

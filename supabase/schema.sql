@@ -199,13 +199,44 @@ ALTER TABLE trips ENABLE ROW LEVEL SECURITY;
 ALTER TABLE trip_participants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE trip_media ENABLE ROW LEVEL SECURITY;
 
+-- Trigger de blindagem: impede que um membro comum se promova a líder ou se autoaprove
+CREATE OR REPLACE FUNCTION prevent_profile_privilege_escalation()
+RETURNS TRIGGER AS $$
+DECLARE
+  caller_is_leader BOOLEAN;
+BEGIN
+  IF current_setting('role', true) = 'service_role' OR auth.uid() IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role IN ('admin', 'leader')
+  ) INTO caller_is_leader;
+
+  IF NOT caller_is_leader THEN
+    NEW.role := OLD.role;
+    NEW.approval_status := OLD.approval_status;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS protect_profile_privileges ON profiles;
+CREATE TRIGGER protect_profile_privileges
+BEFORE UPDATE ON profiles
+FOR EACH ROW EXECUTE FUNCTION prevent_profile_privilege_escalation();
+
 -- Profiles: todos autenticados veem integrantes do grupo; cada um edita o seu e líderes gerenciam membros
 DROP POLICY IF EXISTS "Perfis visíveis para autenticados" ON profiles;
 CREATE POLICY "Perfis visíveis para autenticados"
   ON profiles FOR SELECT TO authenticated USING (true);
 DROP POLICY IF EXISTS "Usuário atualiza próprio perfil" ON profiles;
 CREATE POLICY "Usuário atualiza próprio perfil"
-  ON profiles FOR UPDATE TO authenticated USING (auth.uid() = id);
+  ON profiles FOR UPDATE TO authenticated
+  USING (auth.uid() = id)
+  WITH CHECK (auth.uid() = id);
 DROP POLICY IF EXISTS "Líderes atualizam membros" ON profiles;
 CREATE POLICY "Líderes atualizam membros"
   ON profiles FOR UPDATE TO authenticated
@@ -240,10 +271,18 @@ CREATE POLICY "Usuário cria próprias viagens/intenções"
   ON trips FOR INSERT TO authenticated WITH CHECK (auth.uid() = created_by);
 DROP POLICY IF EXISTS "Usuário edita próprias viagens/intenções" ON trips;
 CREATE POLICY "Usuário edita próprias viagens/intenções"
-  ON trips FOR UPDATE TO authenticated USING (auth.uid() = created_by);
+  ON trips FOR UPDATE TO authenticated
+  USING (
+    auth.uid() = created_by
+    OR (scope = 'group' AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader')))
+  );
 DROP POLICY IF EXISTS "Usuário remove próprias viagens/intenções" ON trips;
 CREATE POLICY "Usuário remove próprias viagens/intenções"
-  ON trips FOR DELETE TO authenticated USING (auth.uid() = created_by);
+  ON trips FOR DELETE TO authenticated
+  USING (
+    (status <> 'completed' AND auth.uid() = created_by)
+    OR EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader'))
+  );
 
 -- Participantes
 DROP POLICY IF EXISTS "Participantes visíveis em viagens visíveis" ON trip_participants;
@@ -257,7 +296,15 @@ CREATE POLICY "Participantes visíveis em viagens visíveis"
   );
 DROP POLICY IF EXISTS "Usuário confirma própria participação" ON trip_participants;
 CREATE POLICY "Usuário confirma própria participação"
-  ON trip_participants FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+  ON trip_participants FOR INSERT TO authenticated
+  WITH CHECK (
+    auth.uid() = user_id
+    AND (
+      approval_status = 'pending'
+      OR EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader'))
+      OR EXISTS (SELECT 1 FROM trips t WHERE t.id = trip_id AND t.status <> 'completed')
+    )
+  );
 DROP POLICY IF EXISTS "Líderes aprovam participação" ON trip_participants;
 CREATE POLICY "Líderes aprovam participação"
   ON trip_participants FOR UPDATE TO authenticated
@@ -356,5 +403,39 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE profiles;
   END IF;
 END $$;
+
+-- Métricas de uso do aplicativo (exclusivas para o admin Lucas)
+CREATE TABLE IF NOT EXISTS app_usage_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  duration_seconds INT NOT NULL DEFAULT 0,
+  platform VARCHAR(20) NOT NULL DEFAULT 'android',
+  app_version VARCHAR(20) NOT NULL DEFAULT '1.0.0'
+);
+
+ALTER TABLE app_usage_sessions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Usuários registram próprias sessões" ON app_usage_sessions;
+CREATE POLICY "Usuários registram próprias sessões"
+  ON app_usage_sessions FOR INSERT TO authenticated
+  WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Usuários atualizam próprias sessões" ON app_usage_sessions;
+CREATE POLICY "Usuários atualizam próprias sessões"
+  ON app_usage_sessions FOR UPDATE TO authenticated
+  USING (user_id = auth.uid())
+  WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Líderes visualizam métricas de uso" ON app_usage_sessions;
+CREATE POLICY "Líderes visualizam métricas de uso"
+  ON app_usage_sessions FOR SELECT TO authenticated
+  USING (
+    user_id = auth.uid()
+    OR EXISTS (
+      SELECT 1 FROM profiles p
+      WHERE p.id = auth.uid() AND p.role IN ('admin', 'leader')
+    )
+  );
 
 NOTIFY pgrst, 'reload schema';

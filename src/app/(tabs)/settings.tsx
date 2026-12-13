@@ -16,8 +16,10 @@ import {
 } from 'react-native';
 import {
   Bell,
+  BellOff,
   Bike,
   Camera,
+  ChevronRight,
   Eye,
   Image as ImageIcon,
   LogOut,
@@ -35,17 +37,31 @@ import { formatRiderLabel, toImageSource } from '../../types/models';
 export default function SettingsScreen() {
   const {
     currentUser,
+    riders,
+    isLeader,
     presentationMode,
     setPresentationMode,
     notificationPrefs,
     updateNotificationPrefs,
-    sendTestNotification,
     signOut,
     colors,
     updateContactInfo,
     updateAvatar,
     updateCoverPhoto,
   } = useApp();
+
+  const [followModalOpen, setFollowModalOpen] = useState(false);
+  const otherRiders = riders.filter((r) => r.id !== currentUser?.id);
+  const mutedIds = notificationPrefs.mutedRiderIds ?? [];
+  const followedCount = otherRiders.filter((r) => !mutedIds.includes(r.id)).length;
+
+  const toggleFollowRider = (riderId: string) => {
+    const isMuted = mutedIds.includes(riderId);
+    const nextMuted = isMuted
+      ? mutedIds.filter((id) => id !== riderId)
+      : [...mutedIds, riderId];
+    updateNotificationPrefs({ mutedRiderIds: nextMuted });
+  };
 
   const [phone, setPhone] = useState(currentUser?.phone ?? '');
   const [bikeBrand, setBikeBrand] = useState(currentUser?.bike_brand ?? '');
@@ -285,60 +301,154 @@ export default function SettingsScreen() {
           />
         </View>
 
+        <View style={[styles.prefRow, { borderBottomColor: colors.border }]}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.prefTitle, { color: colors.text }]}>
+                Viagens de Integrantes
+              </Text>
+              <Text style={[styles.meta, { color: colors.textSubtle }]}>
+                Receber alerta quando algum integrante agendar viagem solo.
+              </Text>
+            </View>
+            <Switch
+              value={notificationPrefs.memberTrips}
+              onValueChange={(v) => updateNotificationPrefs({ memberTrips: v })}
+              trackColor={{ false: '#64748B', true: colors.accent }}
+              thumbColor={notificationPrefs.memberTrips ? '#FFFFFF' : '#E2E8F0'}
+              {...({ activeThumbColor: '#FFFFFF' } as Record<string, unknown>)}
+            />
+          </View>
+
+          {otherRiders.length > 0 && notificationPrefs.memberTrips && (
+            <Pressable
+              onPress={() => setFollowModalOpen(true)}
+              style={[
+                styles.followStrip,
+                { backgroundColor: colors.inputBg, borderColor: colors.border },
+              ]}
+            >
+              <View style={styles.avatarStack}>
+                {otherRiders.slice(0, 5).map((r, idx) => {
+                  const muted = mutedIds.includes(r.id);
+                  return (
+                    <View
+                      key={`mini-${r.id}`}
+                      style={[
+                        styles.miniAvatarWrap,
+                        {
+                          marginLeft: idx === 0 ? 0 : -10,
+                          borderColor: colors.card,
+                        },
+                        muted && styles.mutedAvatarWrap,
+                      ]}
+                    >
+                      {r.avatar_url ? (
+                        <Image
+                          source={toImageSource(r.avatar_url)}
+                          style={[
+                            styles.miniAvatar,
+                            muted &&
+                              (Platform.OS === 'web'
+                                ? ({ filter: 'grayscale(100%)', opacity: 0.45 } as object)
+                                : { opacity: 0.35 }),
+                          ]}
+                        />
+                      ) : (
+                        <View
+                          style={[
+                            styles.miniAvatarFallback,
+                            { backgroundColor: muted ? '#475569' : colors.accentSoft },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: '800',
+                              color: muted ? '#CBD5E1' : colors.accent,
+                            }}
+                          >
+                            {(r.nickname || r.full_name || '?')[0].toUpperCase()}
+                          </Text>
+                        </View>
+                      )}
+                      {muted && <View style={styles.grayscaleScrim} />}
+                    </View>
+                  );
+                })}
+                {otherRiders.length > 5 && (
+                  <View
+                    style={[
+                      styles.miniAvatarCount,
+                      {
+                        marginLeft: -10,
+                        borderColor: colors.card,
+                        backgroundColor: colors.accentSoft,
+                      },
+                    ]}
+                  >
+                    <Text style={{ fontSize: 10, fontWeight: '800', color: colors.accent }}>
+                      +{otherRiders.length - 5}
+                    </Text>
+                  </View>
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.followStripText, { color: colors.textMuted }]}>
+                  Seguindo {followedCount} de {otherRiders.length}
+                </Text>
+                <Text style={[styles.followStripHint, { color: colors.accent }]}>
+                  Toque para escolher quem seguir
+                </Text>
+              </View>
+              <ChevronRight size={16} color={colors.textSubtle} />
+            </Pressable>
+          )}
+        </View>
+
         <View style={[styles.rowBetween, styles.prefRow, { borderBottomColor: 'transparent' }]}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.prefTitle, { color: colors.text }]}>
-              Viagens de Integrantes
+              Alertas do Ranking de KM
             </Text>
             <Text style={[styles.meta, { color: colors.textSubtle }]}>
-              Receber alerta quando algum integrante agendar viagem solo.
+              Receber aviso individual quando outro integrante ultrapassar sua posição.
             </Text>
           </View>
           <Switch
-            value={notificationPrefs.memberTrips}
-            onValueChange={(v) => updateNotificationPrefs({ memberTrips: v })}
+            value={notificationPrefs.rankingAlerts}
+            onValueChange={(v) => updateNotificationPrefs({ rankingAlerts: v })}
             trackColor={{ false: '#64748B', true: colors.accent }}
-            thumbColor={notificationPrefs.memberTrips ? '#FFFFFF' : '#E2E8F0'}
+            thumbColor={notificationPrefs.rankingAlerts ? '#FFFFFF' : '#E2E8F0'}
             {...({ activeThumbColor: '#FFFFFF' } as Record<string, unknown>)}
           />
         </View>
-
-        <Pressable
-          style={[
-            styles.testNotifBtn,
-            { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-          ]}
-          onPress={sendTestNotification}
-        >
-          <Bell size={15} color={colors.accent} />
-          <Text style={[styles.testNotifText, { color: colors.accent }]}>
-            Testar Notificação no Aparelho
-          </Text>
-        </Pressable>
       </View>
 
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <View style={styles.rowBetween}>
-          <View style={styles.rowLeft}>
-            <Eye size={20} color={colors.accent} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>
-                Modo Apresentação (Demo)
-              </Text>
-              <Text style={[styles.meta, { color: colors.textSubtle }]}>
-                Simula integrantes, viagens, intenções e quilometragem.
-              </Text>
+      {(isLeader || presentationMode) && (
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={styles.rowBetween}>
+            <View style={styles.rowLeft}>
+              <Eye size={20} color={colors.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>
+                  Modo Apresentação (Demo)
+                </Text>
+                <Text style={[styles.meta, { color: colors.textSubtle }]}>
+                  Simula integrantes, viagens, intenções e quilometragem.
+                </Text>
+              </View>
             </View>
+            <Switch
+              value={presentationMode}
+              onValueChange={setPresentationMode}
+              trackColor={{ false: '#64748B', true: colors.accent }}
+              thumbColor={presentationMode ? '#FFFFFF' : '#E2E8F0'}
+              {...({ activeThumbColor: '#FFFFFF' } as Record<string, unknown>)}
+            />
           </View>
-          <Switch
-            value={presentationMode}
-            onValueChange={setPresentationMode}
-            trackColor={{ false: '#64748B', true: colors.accent }}
-            thumbColor={presentationMode ? '#FFFFFF' : '#E2E8F0'}
-            {...({ activeThumbColor: '#FFFFFF' } as Record<string, unknown>)}
-          />
         </View>
-      </View>
+      )}
 
       <Pressable
         style={[styles.logoutBtn, { backgroundColor: colors.danger }]}
@@ -411,6 +521,124 @@ export default function SettingsScreen() {
             )}
           </View>
         </Pressable>
+      </Modal>
+      <Modal
+        visible={followModalOpen}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setFollowModalOpen(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.photoModal,
+              { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '75%' },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>
+                Notificações por Integrante
+              </Text>
+              <Pressable onPress={() => setFollowModalOpen(false)} hitSlop={8}>
+                <X size={20} color={colors.textSubtle} />
+              </Pressable>
+            </View>
+            <Text style={[styles.meta, { color: colors.textSubtle, marginBottom: 10 }]}>
+              Todos vêm seguidos automaticamente. Toque em um integrante para silenciar ou voltar a seguir as viagens dele.
+            </Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {otherRiders.map((rider) => {
+                const muted = mutedIds.includes(rider.id);
+                return (
+                  <Pressable
+                    key={`follow-${rider.id}`}
+                    onPress={() => toggleFollowRider(rider.id)}
+                    style={[
+                      styles.followRow,
+                      { borderBottomColor: colors.border },
+                      muted && { opacity: 0.72 },
+                    ]}
+                  >
+                    <View style={styles.followAvatarWrap}>
+                      {rider.avatar_url ? (
+                        <Image
+                          source={toImageSource(rider.avatar_url)}
+                          style={[
+                            styles.followAvatar,
+                            muted &&
+                              (Platform.OS === 'web'
+                                ? ({ filter: 'grayscale(100%)', opacity: 0.5 } as object)
+                                : { opacity: 0.35 }),
+                          ]}
+                        />
+                      ) : (
+                        <View
+                          style={[
+                            styles.followAvatar,
+                            styles.miniAvatarFallback,
+                            { backgroundColor: muted ? '#475569' : colors.accentSoft },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 16,
+                              fontWeight: '800',
+                              color: muted ? '#CBD5E1' : colors.accent,
+                            }}
+                          >
+                            {(rider.nickname || rider.full_name || '?')[0].toUpperCase()}
+                          </Text>
+                        </View>
+                      )}
+                      {muted && <View style={styles.grayscaleScrimLg} />}
+                    </View>
+
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={[
+                          styles.followName,
+                          { color: muted ? colors.textSubtle : colors.text },
+                        ]}
+                      >
+                        {formatRiderLabel(rider)}
+                      </Text>
+                      <Text style={[styles.meta, { color: colors.textSubtle }]}>
+                        {muted ? 'Silenciado — sem notificações' : 'Seguindo — recebe notificações'}
+                      </Text>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.followBadge,
+                        {
+                          backgroundColor: muted ? colors.inputBg : colors.accentSoft,
+                          borderColor: muted ? colors.border : colors.accent,
+                        },
+                      ]}
+                    >
+                      {muted ? (
+                        <BellOff size={14} color={colors.textSubtle} />
+                      ) : (
+                        <Bell size={14} color={colors.accent} />
+                      )}
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '700',
+                          color: muted ? colors.textSubtle : colors.accent,
+                        }}
+                      >
+                        {muted ? 'Seguir' : 'Seguindo'}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
       </Modal>
     </ScrollView>
   );
@@ -574,4 +802,105 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   menuOptionText: { fontSize: 14, fontWeight: '600' },
+  followStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  avatarStack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  miniAvatarWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  miniAvatarCount: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mutedAvatarWrap: {
+    backgroundColor: '#334155',
+  },
+  miniAvatar: {
+    width: '100%',
+    height: '100%',
+  },
+  miniAvatarFallback: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  grayscaleScrim: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(100, 116, 139, 0.45)',
+  },
+  grayscaleScrimLg: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 21,
+    backgroundColor: 'rgba(100, 116, 139, 0.48)',
+  },
+  followStripText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  followStripHint: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  followRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  followAvatarWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  followAvatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+  },
+  followName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  followBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
 });

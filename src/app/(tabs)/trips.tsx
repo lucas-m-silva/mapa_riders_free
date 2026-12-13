@@ -14,7 +14,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Camera, Globe, Lock, MapPin, Plus, Trash2, UserCheck, Users, X } from 'lucide-react-native';
+import { Camera, CheckCircle2, Globe, Lock, MapPin, Pencil, Plus, Trash2, UserCheck, Users, X } from 'lucide-react-native';
 import {
   DatePickerField,
   formatBrDate,
@@ -28,6 +28,7 @@ import {
   MAX_TRIP_PHOTOS,
   toImageSource,
   TRIP_STYLE_LABELS,
+  Trip,
   TripScope,
   TripStatus,
   TripStyle,
@@ -43,11 +44,15 @@ export default function TripsScreen() {
     currentUser,
     isLeader,
     addTrip,
+    updateTrip,
+    deleteTrip,
+    markTripCompleted,
     toggleTripVisibility,
     toggleTripParticipation,
     addTripPhotos,
   } = useApp();
   const [modalVisible, setModalVisible] = useState(false);
+  const [editingTripId, setEditingTripId] = useState<string | null>(null);
   const [uploadingTripId, setUploadingTripId] = useState<string | null>(null);
 
   const [title, setTitle] = useState('');
@@ -118,7 +123,53 @@ export default function TripsScreen() {
     );
   };
 
-  const handleCreate = async () => {
+  const resetForm = () => {
+    setEditingTripId(null);
+    setTitle('');
+    setDestination('');
+    setLatitude(undefined);
+    setLongitude(undefined);
+    setExtraStops([]);
+    setDraftPhotos([]);
+    setTripDate('2027-02-20');
+    setReturnDate('2027-02-20');
+    setMeetingTime('06:00');
+    setMeetingPoint('');
+    setTripStyle('bate_e_volta');
+    setDistanceKm('');
+    setStatus('planned');
+    setScope('solo');
+    setIsPublic(true);
+    setDescription('');
+  };
+
+  const openCreateModal = () => {
+    resetForm();
+    setModalVisible(true);
+  };
+
+  const openEditModal = (trip: Trip) => {
+    setEditingTripId(trip.id);
+    setTitle(trip.title);
+    setDestination(trip.destination_name);
+    setLatitude(trip.latitude ?? undefined);
+    setLongitude(trip.longitude ?? undefined);
+    setExtraStops(trip.waypoints ? [...trip.waypoints] : []);
+    setDraftPhotos([]);
+    setTripDate(trip.trip_date || '2027-02-20');
+    setReturnDate(trip.return_date || trip.trip_date || '2027-02-20');
+    setMeetingTime(trip.meeting_time || '06:00');
+    setMeetingPoint(trip.meeting_point || '');
+    setTripStyle(trip.trip_style ?? 'bate_e_volta');
+    setDistanceKm(trip.distance_km ? String(trip.distance_km) : '');
+    setStatus(trip.status);
+    setScope(trip.scope);
+    setIsPublic(trip.is_public);
+    setDescription(trip.description || '');
+    setModalVisible(true);
+  };
+
+  const handleSaveTrip = async () => {
     if (!title.trim() || !destination.trim() || !tripDate.trim()) {
       const msg = 'Preencha título, destino e data da viagem.';
       if (Platform.OS === 'web') window.alert(msg);
@@ -126,13 +177,14 @@ export default function TripsScreen() {
       return;
     }
 
-    await addTrip({
+    const payload = {
       title: title.trim(),
       destination_name: destination.trim(),
       latitude,
       longitude,
       waypoints: extraStops.filter((s) => s.name.trim() !== ''),
-      initialPhotos: status === 'completed' ? draftPhotos : undefined,
+      initialPhotos:
+        status === 'completed' && draftPhotos.length > 0 ? draftPhotos : undefined,
       trip_date: tripDate,
       return_date: returnDate || undefined,
       meeting_time: status === 'planned' ? meetingTime : undefined,
@@ -143,18 +195,51 @@ export default function TripsScreen() {
       scope,
       is_public: isPublic,
       description: description.trim() || undefined,
-    });
+    };
 
-    setTitle('');
-    setDestination('');
-    setLatitude(undefined);
-    setLongitude(undefined);
-    setExtraStops([]);
-    setDraftPhotos([]);
-    setMeetingPoint('');
-    setDistanceKm('');
-    setDescription('');
+    if (editingTripId) {
+      await updateTrip(editingTripId, payload);
+    } else {
+      await addTrip(payload);
+    }
+
+    resetForm();
     setModalVisible(false);
+  };
+
+  const confirmDeleteTrip = (trip: Trip) => {
+    const label = `"${trip.title}"`;
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Deseja realmente excluir a viagem ${label}?`)) {
+        deleteTrip(trip.id);
+      }
+      return;
+    }
+    Alert.alert(
+      'Excluir Viagem',
+      `Deseja realmente excluir a viagem ${label}?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Excluir',
+          style: 'destructive',
+          onPress: () => deleteTrip(trip.id),
+        },
+      ]
+    );
+  };
+
+  const confirmMarkCompleted = (trip: Trip) => {
+    const msg =
+      `Confirmar "${trip.title}" como REALIZADA? Depois disso, apenas líderes poderão excluir esta viagem.`;
+    if (Platform.OS === 'web') {
+      if (window.confirm(msg)) markTripCompleted(trip.id);
+      return;
+    }
+    Alert.alert('Confirmar Viagem Realizada', msg, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Confirmar', onPress: () => markTripCompleted(trip.id) },
+    ]);
   };
 
   const handleAddProofPhotos = async (tripId: string, currentCount: number) => {
@@ -198,22 +283,39 @@ export default function TripsScreen() {
     }
   };
 
-  return (
-    <View style={[styles.container, { backgroundColor: colors.bg }]}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Pressable
-          style={[styles.addBtn, { backgroundColor: colors.accent }]}
-          onPress={() => setModalVisible(true)}
-        >
-          <Plus size={18} color="#fff" />
-          <Text style={styles.addBtnText}>Nova Viagem ou Intenção</Text>
-        </Pressable>
+  const myId = currentUser?.id ?? '';
+  const byDateDesc = (a: Trip, b: Trip) => (b.trip_date || '').localeCompare(a.trip_date || '');
 
-        {visibleTrips.map((trip) => {
-          const author = riders.find((r) => r.id === trip.created_by);
-          const isOwner = trip.created_by === currentUser?.id;
+  const myCreatedTrips = visibleTrips
+    .filter((t) => myId && t.created_by === myId)
+    .sort(byDateDesc);
 
-          return (
+  const myJoinedTrips = visibleTrips
+    .filter(
+      (t) =>
+        myId &&
+        t.created_by !== myId &&
+        (t.participant_ids.includes(myId) ||
+          (t.pending_participant_ids ?? []).includes(myId))
+    )
+    .sort(byDateDesc);
+
+  const renderTripCard = (trip: Trip) => {
+    const author = riders.find((r) => r.id === trip.created_by);
+    const isOwner = trip.created_by === currentUser?.id;
+    const canEdit = isOwner || (isLeader && trip.scope === 'group');
+    const canDelete =
+      trip.status === 'completed'
+        ? isLeader
+        : isOwner || (isLeader && trip.scope === 'group');
+    const statusStyle =
+      trip.status === 'completed'
+        ? { bg: 'rgba(14, 165, 233, 0.16)', text: '#38BDF8', label: 'Realizada' }
+        : trip.status === 'planned'
+        ? { bg: 'rgba(245, 158, 11, 0.16)', text: '#FBBF24', label: 'Marcada' }
+        : { bg: 'rgba(168, 85, 247, 0.16)', text: '#C084FC', label: 'Intenção' };
+
+    return (
             <View
               key={trip.id}
               style={[
@@ -225,19 +327,63 @@ export default function TripsScreen() {
                 <Text style={[styles.cardTitle, { color: colors.text }]}>
                   {trip.title}
                 </Text>
+                <View style={[styles.statusBadge, { backgroundColor: statusStyle.bg }]}>
+                  <Text style={[styles.statusBadgeText, { color: statusStyle.text }]}>
+                    {statusStyle.label}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.cardActionsRow}>
                 <Pressable
                   onPress={() => isOwner && toggleTripVisibility(trip.id)}
                   style={[styles.visBadge, { backgroundColor: colors.inputBg }]}
                 >
                   {trip.is_public ? (
-                    <Globe size={14} color={colors.success} />
+                    <Globe size={13} color={colors.success} />
                   ) : (
-                    <Lock size={14} color={colors.warning} />
+                    <Lock size={13} color={colors.warning} />
                   )}
                   <Text style={[styles.visText, { color: colors.textMuted }]}>
                     {trip.is_public ? 'Pública' : 'Privada'}
                   </Text>
                 </Pressable>
+
+                {canEdit && (
+                  <Pressable
+                    onPress={() => openEditModal(trip)}
+                    style={[styles.visBadge, { backgroundColor: colors.accentSoft }]}
+                  >
+                    <Pencil size={13} color={colors.accent} />
+                    <Text style={[styles.visText, { color: colors.accent }]}>
+                      Editar
+                    </Text>
+                  </Pressable>
+                )}
+
+                {canEdit && trip.status === 'planned' && (
+                  <Pressable
+                    onPress={() => confirmMarkCompleted(trip)}
+                    style={[styles.visBadge, { backgroundColor: 'rgba(14, 165, 233, 0.16)' }]}
+                  >
+                    <CheckCircle2 size={13} color="#0EA5E9" />
+                    <Text style={[styles.visText, { color: '#0EA5E9' }]}>
+                      Realizada
+                    </Text>
+                  </Pressable>
+                )}
+
+                {canDelete && (
+                  <Pressable
+                    onPress={() => confirmDeleteTrip(trip)}
+                    style={[styles.visBadge, { backgroundColor: 'rgba(220, 38, 38, 0.14)' }]}
+                  >
+                    <Trash2 size={13} color={colors.danger} />
+                    <Text style={[styles.visText, { color: colors.danger }]}>
+                      Excluir
+                    </Text>
+                  </Pressable>
+                )}
               </View>
 
               <Text style={[styles.cardMeta, { color: colors.textMuted }]}>
@@ -434,8 +580,41 @@ export default function TripsScreen() {
                 </View>
               )}
             </View>
-          );
-        })}
+    );
+  };
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.bg }]}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Pressable
+          style={[styles.addBtn, { backgroundColor: colors.accent }]}
+          onPress={openCreateModal}
+        >
+          <Plus size={18} color="#fff" />
+          <Text style={styles.addBtnText}>Nova Viagem ou Intenção</Text>
+        </Pressable>
+
+        <Text style={[styles.sectionHeader, { color: colors.text }]}>
+          Viagens Agendadas por Você ({myCreatedTrips.length})
+        </Text>
+        {myCreatedTrips.length === 0 ? (
+          <Text style={[styles.emptySectionText, { color: colors.textSubtle }]}>
+            Você ainda não agendou nenhuma viagem ou intenção.
+          </Text>
+        ) : (
+          myCreatedTrips.map(renderTripCard)
+        )}
+
+        <Text style={[styles.sectionHeader, { color: colors.text, marginTop: 12 }]}>
+          Outras Viagens que Você Participa / Tem Interesse ({myJoinedTrips.length})
+        </Text>
+        {myJoinedTrips.length === 0 ? (
+          <Text style={[styles.emptySectionText, { color: colors.textSubtle }]}>
+            Você ainda não marcou interesse ou participação em viagens de outros integrantes.
+          </Text>
+        ) : (
+          myJoinedTrips.map(renderTripCard)
+        )}
       </ScrollView>
 
       <Modal
@@ -454,9 +633,14 @@ export default function TripsScreen() {
           >
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.text }]}>
-                Registrar Viagem / Intenção
+                {editingTripId ? 'Editar Viagem / Intenção' : 'Registrar Viagem / Intenção'}
               </Text>
-              <Pressable onPress={() => setModalVisible(false)}>
+              <Pressable
+                onPress={() => {
+                  setModalVisible(false);
+                  setEditingTripId(null);
+                }}
+              >
                 <X size={22} color={colors.textSubtle} />
               </Pressable>
             </View>
@@ -765,9 +949,11 @@ export default function TripsScreen() {
 
               <Pressable
                 style={[styles.saveBtn, { backgroundColor: colors.success }]}
-                onPress={handleCreate}
+                onPress={handleSaveTrip}
               >
-                <Text style={styles.saveBtnText}>Salvar</Text>
+                <Text style={styles.saveBtnText}>
+                  {editingTripId ? 'Salvar Alterações' : 'Salvar'}
+                </Text>
               </Pressable>
             </ScrollView>
           </View>
@@ -790,6 +976,15 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   addBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  sectionHeader: {
+    fontSize: 15,
+    fontWeight: '800',
+    marginBottom: 10,
+  },
+  emptySectionText: {
+    fontSize: 13,
+    marginBottom: 14,
+  },
   card: {
     borderRadius: 14,
     padding: 14,
@@ -803,6 +998,24 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cardTitle: { flex: 1, fontSize: 16, fontWeight: '700' },
+  cardActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  statusBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  cardActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   visBadge: {
     flexDirection: 'row',
     alignItems: 'center',

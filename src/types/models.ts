@@ -43,6 +43,9 @@ export interface BlockedDevice {
 export interface NotificationPreferences {
   groupTrips: boolean;
   memberTrips: boolean;
+  tripReminders: boolean;
+  rankingAlerts: boolean;
+  mutedRiderIds?: string[];
 }
 
 export type ImageAsset = string | number;

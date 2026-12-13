@@ -19,10 +19,13 @@ import {
   TimePickerField,
 } from '../../components/DateTimePickerField';
 import { LocationPickerField } from '../../components/LocationPickerField';
+import { RiderProfileModal } from '../../components/RiderProfileModal';
 import { useApp } from '../../contexts/AppContext';
 import {
   formatRiderLabel,
   MAX_TRIP_PHOTOS,
+  RiderProfile,
+  toImageSource,
   TRIP_STYLE_LABELS,
   TripStatus,
   TripStyle,
@@ -59,6 +62,7 @@ export default function LeadersScreen() {
   );
 
   const [modalVisible, setModalVisible] = useState(false);
+  const [selectedRider, setSelectedRider] = useState<RiderProfile | null>(null);
   const [title, setTitle] = useState('');
   const [destination, setDestination] = useState('');
   const [latitude, setLatitude] = useState<number | undefined>(undefined);
@@ -86,17 +90,18 @@ export default function LeadersScreen() {
   }
 
   const confirmRemove = (memberId: string, name: string) => {
+    const msg = `Desativar ${name}? O usuário perderá o acesso ao app, mas todas as viagens realizadas continuarão salvas no mapa e no histórico.`;
     if (Platform.OS === 'web') {
-      if (window.confirm(`Remover ${name} do grupo?`)) {
+      if (window.confirm(msg)) {
         removeMember(memberId);
       }
       return;
     }
 
-    Alert.alert('Remover Integrante', `Deseja remover ${name} do grupo?`, [
+    Alert.alert('Desativar Integrante', msg, [
       { text: 'Cancelar', style: 'cancel' },
       {
-        text: 'Remover',
+        text: 'Desativar',
         style: 'destructive',
         onPress: () => removeMember(memberId),
       },
@@ -216,17 +221,39 @@ export default function LeadersScreen() {
                 ]}
               >
                 <View style={styles.memberTop}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.memberName, { color: colors.text }]}>
-                      {formatRiderLabel(member, true)}
-                    </Text>
-                    <Text style={[styles.metaText, { color: colors.textMuted, marginTop: 3 }]}>
-                      Tel: {member.phone || 'Não informado'}
-                    </Text>
-                    <Text style={[styles.metaText, { color: colors.textSubtle, marginTop: 2 }]}>
-                      Dispositivo: {member.device_id ? member.device_id.slice(0, 14) : 'Web/N/A'}
-                    </Text>
-                  </View>
+                  <Pressable
+                    onPress={() => setSelectedRider(member)}
+                    style={styles.memberClickable}
+                  >
+                    {member.avatar_url ? (
+                      <Image
+                        source={toImageSource(member.avatar_url)}
+                        style={styles.avatar}
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.avatarFallback,
+                          { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                        ]}
+                      >
+                        <Text style={[styles.avatarInitial, { color: colors.accent }]}>
+                          {(member.nickname || member.full_name || '?')[0].toUpperCase()}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.memberName, { color: colors.text }]}>
+                        {formatRiderLabel(member, true)}
+                      </Text>
+                      <Text style={[styles.metaText, { color: colors.textMuted, marginTop: 3 }]}>
+                        Tel: {member.phone || 'Não informado'}
+                      </Text>
+                      <Text style={[styles.metaText, { color: colors.textSubtle, marginTop: 2 }]}>
+                        Dispositivo: {member.device_id ? member.device_id.slice(0, 14) : 'Web/N/A'}
+                      </Text>
+                    </View>
+                  </Pressable>
 
                   <View style={styles.actionsCol}>
                     <Pressable
@@ -306,17 +333,39 @@ export default function LeadersScreen() {
                 ]}
               >
                 <View style={styles.memberTop}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.memberName, { color: colors.text }]}>
-                      {formatRiderLabel(rider, true)}
-                    </Text>
-                    <Text style={[styles.metaText, { color: colors.textMuted, marginTop: 3 }]}>
-                      Viagem: {trip.title} ({formatBrDate(trip.trip_date)})
-                    </Text>
-                    <Text style={[styles.metaText, { color: colors.success, fontWeight: '700', marginTop: 2 }]}>
-                      +{trip.distance_km.toLocaleString('pt-BR')} km (ida e volta)
-                    </Text>
-                  </View>
+                  <Pressable
+                    onPress={() => rider && setSelectedRider(rider)}
+                    style={styles.memberClickable}
+                  >
+                    {rider?.avatar_url ? (
+                      <Image
+                        source={toImageSource(rider.avatar_url)}
+                        style={styles.avatar}
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.avatarFallback,
+                          { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                        ]}
+                      >
+                        <Text style={[styles.avatarInitial, { color: colors.accent }]}>
+                          {(rider?.nickname || rider?.full_name || '?')[0].toUpperCase()}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.memberName, { color: colors.text }]}>
+                        {formatRiderLabel(rider, true)}
+                      </Text>
+                      <Text style={[styles.metaText, { color: colors.textMuted, marginTop: 3 }]}>
+                        Viagem: {trip.title} ({formatBrDate(trip.trip_date)})
+                      </Text>
+                      <Text style={[styles.metaText, { color: colors.success, fontWeight: '700', marginTop: 2 }]}>
+                        +{trip.distance_km.toLocaleString('pt-BR')} km (ida e volta)
+                      </Text>
+                    </View>
+                  </Pressable>
 
                   <View style={styles.actionsCol}>
                     <Pressable
@@ -351,6 +400,7 @@ export default function LeadersScreen() {
 
         {riders.map((member) => {
           const memberIsLeader = member.role === 'leader' || member.role === 'admin';
+          const memberIsInactive = member.approval_status === 'blocked';
           const isSelf = member.id === currentUser?.id;
 
           return (
@@ -358,52 +408,90 @@ export default function LeadersScreen() {
               key={member.id}
               style={[
                 styles.memberCard,
-                { backgroundColor: colors.card, borderColor: colors.border },
+                {
+                  backgroundColor: colors.card,
+                  borderColor: memberIsInactive ? colors.danger : colors.border,
+                  opacity: memberIsInactive ? 0.72 : 1,
+                },
               ]}
             >
               <View style={styles.memberTop}>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.nameRow}>
-                    <Text style={[styles.memberName, { color: colors.text }]}>
-                      {formatRiderLabel(member, true)}
-                    </Text>
+                <Pressable
+                  onPress={() => setSelectedRider(member)}
+                  style={styles.memberClickable}
+                >
+                  {member.avatar_url ? (
+                    <Image
+                      source={toImageSource(member.avatar_url)}
+                      style={styles.avatar}
+                    />
+                  ) : (
                     <View
                       style={[
-                        styles.roleBadge,
-                        {
-                          backgroundColor: memberIsLeader
-                            ? colors.accentSoft
-                            : colors.inputBg,
-                        },
+                        styles.avatarFallback,
+                        { backgroundColor: colors.accentSoft, borderColor: colors.accent },
                       ]}
                     >
-                      <Text
+                      <Text style={[styles.avatarInitial, { color: colors.accent }]}>
+                        {(member.nickname || member.full_name || '?')[0].toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.nameRow}>
+                      <Text style={[styles.memberName, { color: colors.text }]}>
+                        {formatRiderLabel(member, true)}
+                      </Text>
+                      <View
                         style={[
-                          styles.roleText,
-                          { color: memberIsLeader ? colors.accent : colors.textSubtle },
+                          styles.roleBadge,
+                          {
+                            backgroundColor: memberIsLeader
+                              ? colors.accentSoft
+                              : colors.inputBg,
+                          },
                         ]}
                       >
-                        {memberIsLeader ? 'Líder' : 'Integrante'}
+                        <Text
+                          style={[
+                            styles.roleText,
+                            { color: memberIsLeader ? colors.accent : colors.textSubtle },
+                          ]}
+                        >
+                          {memberIsLeader ? 'Líder' : 'Integrante'}
+                        </Text>
+                      </View>
+                      {memberIsInactive && (
+                        <View
+                          style={[
+                            styles.roleBadge,
+                            { backgroundColor: 'rgba(220, 38, 38, 0.14)' },
+                          ]}
+                        >
+                          <Text style={[styles.roleText, { color: colors.danger }]}>
+                            Desativado
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <View style={styles.metaRow}>
+                      <Phone size={12} color={colors.textSubtle} />
+                      <Text style={[styles.metaText, { color: colors.textSubtle }]}>
+                        {member.phone || 'Sem telefone'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.metaRow}>
+                      <Bike size={12} color={colors.textSubtle} />
+                      <Text style={[styles.metaText, { color: colors.textSubtle }]}>
+                        {member.bike_brand
+                          ? `${member.bike_brand} ${member.bike_model ?? ''}${member.bike_cc ? ` (${member.bike_cc}cc)` : ''}`
+                          : member.bike_model || 'Moto não informada'}
                       </Text>
                     </View>
                   </View>
-
-                  <View style={styles.metaRow}>
-                    <Phone size={12} color={colors.textSubtle} />
-                    <Text style={[styles.metaText, { color: colors.textSubtle }]}>
-                      {member.phone || 'Sem telefone'}
-                    </Text>
-                  </View>
-
-                  <View style={styles.metaRow}>
-                    <Bike size={12} color={colors.textSubtle} />
-                    <Text style={[styles.metaText, { color: colors.textSubtle }]}>
-                      {member.bike_brand
-                        ? `${member.bike_brand} ${member.bike_model ?? ''}${member.bike_cc ? ` (${member.bike_cc}cc)` : ''}`
-                        : member.bike_model || 'Moto não informada'}
-                    </Text>
-                  </View>
-                </View>
+                </Pressable>
 
                 {!isSelf && (
                   <View style={styles.actionsCol}>
@@ -722,6 +810,12 @@ export default function LeadersScreen() {
           </View>
         </View>
       </Modal>
+
+      <RiderProfileModal
+        rider={selectedRider}
+        visible={Boolean(selectedRider)}
+        onClose={() => setSelectedRider(null)}
+      />
     </View>
   );
 }
@@ -758,6 +852,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  memberClickable: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  avatar: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+  },
+  avatarFallback: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitial: {
+    fontSize: 17,
+    fontWeight: '800',
   },
   nameRow: {
     flexDirection: 'row',

@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Compass, MapPin, Menu, Moon, Settings, Shield, Sun, Users, X } from 'lucide-react-native';
+import { BarChart3, Clock, Compass, MapPin, Menu, Moon, RefreshCw, Settings, Shield, Sun, Users, X } from 'lucide-react-native';
 import { useApp } from '../../contexts/AppContext';
 import { formatRiderLabel, toImageSource } from '../../types/models';
 import { APP_VERSION } from '../../utils/version';
@@ -23,17 +23,20 @@ const BASE_MENU_ITEMS = [
 ] as const;
 
 export default function AppDrawerLayout() {
-  const { colors, theme, toggleTheme, currentUser, isLeader } = useApp();
+  const { colors, theme, toggleTheme, currentUser, isLeader, isMetricsAdmin, isPendingMemberApproval, refreshData } = useApp();
   const insets = useSafeAreaInsets();
-  const menuItems = isLeader
-    ? [
-        BASE_MENU_ITEMS[0],
-        BASE_MENU_ITEMS[1],
-        BASE_MENU_ITEMS[2],
-        { label: 'Liderança', path: '/(tabs)/leaders' as const, match: '/leaders', icon: Shield },
-        BASE_MENU_ITEMS[3],
-      ]
-    : [...BASE_MENU_ITEMS];
+  const menuItems = [
+    BASE_MENU_ITEMS[0],
+    BASE_MENU_ITEMS[1],
+    BASE_MENU_ITEMS[2],
+    ...(isLeader
+      ? [{ label: 'Liderança', path: '/(tabs)/leaders' as const, match: '/leaders', icon: Shield }]
+      : []),
+    ...(isMetricsAdmin
+      ? [{ label: 'Métricas', path: '/(tabs)/metrics' as const, match: '/metrics', icon: BarChart3 }]
+      : []),
+    BASE_MENU_ITEMS[3],
+  ];
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const slideX = useRef(new Animated.Value(-280)).current;
@@ -96,6 +99,51 @@ export default function AppDrawerLayout() {
           )}
         </Pressable>
       </View>
+
+      {/* Banner fixo quando o usuário está aguardando aprovação da liderança */}
+      {isPendingMemberApproval && (
+        <View
+          style={[
+            styles.pendingBanner,
+            {
+              backgroundColor: theme === 'dark' ? 'rgba(245, 158, 11, 0.16)' : '#FEF3C7',
+              borderBottomColor: theme === 'dark' ? 'rgba(245, 158, 11, 0.4)' : '#F59E0B',
+            },
+          ]}
+        >
+          <Clock size={18} color={theme === 'dark' ? '#FBBF24' : '#B45309'} />
+          <View style={styles.pendingBannerTextWrap}>
+            <Text
+              style={[
+                styles.pendingBannerTitle,
+                { color: theme === 'dark' ? '#FDE68A' : '#92400E' },
+              ]}
+            >
+              Aguardando aprovação do líder
+            </Text>
+            <Text
+              style={[
+                styles.pendingBannerSub,
+                { color: theme === 'dark' ? '#FCD34D' : '#B45309' },
+              ]}
+            >
+              Seu cadastro está em análise. Assim que for aprovado, seu acesso completo será liberado.
+            </Text>
+          </View>
+          <Pressable
+            onPress={refreshData}
+            style={[
+              styles.pendingRefreshBtn,
+              {
+                borderColor: theme === 'dark' ? 'rgba(251, 191, 36, 0.45)' : '#D97706',
+                backgroundColor: theme === 'dark' ? 'rgba(245, 158, 11, 0.18)' : '#FDE68A',
+              },
+            ]}
+          >
+            <RefreshCw size={14} color={theme === 'dark' ? '#FDE68A' : '#92400E'} />
+          </Pressable>
+        </View>
+      )}
 
       {/* Conteúdo da tela ativa */}
       <View style={styles.content}>
@@ -235,6 +283,31 @@ const styles = StyleSheet.create({
     fontSize: 19,
     fontWeight: '900',
     letterSpacing: 0.3,
+  },
+  pendingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  pendingBannerTextWrap: {
+    flex: 1,
+  },
+  pendingBannerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  pendingBannerSub: {
+    fontSize: 11,
+    marginTop: 1,
+    lineHeight: 15,
+  },
+  pendingRefreshBtn: {
+    padding: 8,
+    borderRadius: 9,
+    borderWidth: 1,
   },
   content: { flex: 1 },
   drawerOverlay: {

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState, Platform } from 'react-native';
 import {
   DEMO_CURRENT_USER_ID,
   DEMO_PLACES,
@@ -8,12 +9,15 @@ import {
 } from '../data/demoData';
 import {
   requestNotificationPermission,
+  syncGroupTripReminders,
   triggerTripNotification,
 } from '../services/notifications';
 import { isR2Configured, uploadFileToR2 } from '../services/r2Storage';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { AppColors, DARK_COLORS, LIGHT_COLORS, ThemeMode } from '../theme/colors';
+import { formatBrDate } from '../components/DateTimePickerField';
 import { getDeviceId } from '../utils/deviceId';
+import { APP_VERSION } from '../utils/version';
 import {
   BlockedDevice,
   MAX_TRIP_PHOTOS,
@@ -31,6 +35,8 @@ import {
 const PRESENTATION_STORAGE_KEY = '@mapa_riders_free:presentation_mode';
 const THEME_STORAGE_KEY = '@mapa_riders_free:theme_mode';
 const NOTIFY_PREFS_STORAGE_KEY = '@mapa_riders_free:notify_prefs';
+const LAST_RANK_STORAGE_PREFIX = '@mapa_riders_free:last_rank:';
+export const METRICS_ADMIN_USER_ID = 'cdb8de60-19df-4dc3-afbb-b6f50c85a1f4';
 
 export interface CreateTripInput {
   title: string;
@@ -63,6 +69,7 @@ interface AppContextValue {
   isLoading: boolean;
   needsPhoneSetup: boolean;
   isLeader: boolean;
+  isMetricsAdmin: boolean;
   isDeviceBlocked: boolean;
   isPendingMemberApproval: boolean;
   blockedDevices: BlockedDevice[];
@@ -79,6 +86,9 @@ interface AppContextValue {
   updateNotificationPrefs: (next: Partial<NotificationPreferences>) => Promise<void>;
   sendTestNotification: () => Promise<void>;
   addTrip: (input: CreateTripInput) => Promise<void>;
+  updateTrip: (tripId: string, input: CreateTripInput) => Promise<void>;
+  deleteTrip: (tripId: string) => Promise<void>;
+  markTripCompleted: (tripId: string) => Promise<void>;
   toggleTripVisibility: (tripId: string) => Promise<void>;
   toggleTripParticipation: (tripId: string) => Promise<void>;
   approveTripParticipation: (tripId: string, userId: string) => Promise<void>;
@@ -119,6 +129,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>({
     groupTrips: true,
     memberTrips: true,
+    tripReminders: true,
+    rankingAlerts: true,
+    mutedRiderIds: [],
   });
 
   const prefsRef = useRef(notificationPrefs);
@@ -147,7 +160,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setTheme(savedTheme);
         }
         if (savedPrefs) {
-          setNotificationPrefs(JSON.parse(savedPrefs) as NotificationPreferences);
+          const parsed = JSON.parse(savedPrefs) as Partial<NotificationPreferences>;
+          setNotificationPrefs({
+            groupTrips: parsed.groupTrips ?? true,
+            memberTrips: parsed.memberTrips ?? true,
+            tripReminders: true,
+            rankingAlerts: parsed.rankingAlerts ?? true,
+            mutedRiderIds: Array.isArray(parsed.mutedRiderIds)
+              ? parsed.mutedRiderIds
+              : [],
+          });
         }
       } finally {
         setIsLoading(false);
@@ -182,20 +204,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const prefs = prefsRef.current;
     if (trip.scope === 'group' && !prefs.groupTrips) return;
-    if (trip.scope === 'solo' && !prefs.memberTrips) return;
+    if (trip.scope === 'solo') {
+      if (!prefs.memberTrips) return;
+      if ((prefs.mutedRiderIds ?? []).includes(trip.created_by)) return;
+    }
 
     const author = ridersRef.current.find((r) => r.id === trip.created_by);
     const authorName = author?.nickname || author?.full_name || 'Um integrante';
 
+    const brDate = formatBrDate(trip.trip_date);
     if (trip.scope === 'group') {
       await triggerTripNotification(
-        `Riders Free • Viagem do Grupo (${trip.trip_date})`,
+        `Riders Free • Viagem do Grupo (${brDate})`,
         `${trip.title} — Destino: ${trip.destination_name}`
       );
     } else {
       await triggerTripNotification(
         `Riders Free • ${authorName} agendou uma viagem`,
-        `${trip.title} para ${trip.trip_date} (${trip.destination_name})`
+        `${trip.title} para ${brDate} (${trip.destination_name})`
       );
     }
   };
@@ -289,6 +315,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       )
       .on(
         'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'trip_participants' },
+        (payload) => {
+          const inserted = payload.new as {
+            trip_id?: string;
+            user_id?: string;
+            approval_status?: string;
+          };
+          const me = ridersRef.current.find((r) => r.id === sessionUserId);
+          const amLeader = me?.role === 'leader' || me?.role === 'admin';
+          const requester = ridersRef.current.find((r) => r.id === inserted.user_id);
+          const requesterName =
+            requester?.nickname || requester?.full_name || 'Um integrante';
+          const reqTrip = inserted.trip_id
+            ? tripsRef.current.find((t) => t.id === inserted.trip_id)
+            : undefined;
+
+          if (amLeader && inserted.approval_status === 'pending' && inserted.trip_id) {
+            triggerTripNotification(
+              'Riders Free • Solicitação de KM Pendente',
+              reqTrip
+                ? `${requesterName} solicitou validação de +${reqTrip.distance_km} km em "${reqTrip.title}".`
+                : `${requesterName} solicitou validação de quilometragem. Abra Liderança para aprovar.`
+            );
+          } else if (
+            inserted.approval_status !== 'pending' &&
+            inserted.user_id !== sessionUserId &&
+            reqTrip &&
+            (reqTrip.status === 'planned' || reqTrip.status === 'intention')
+          ) {
+            const shouldNotify =
+              (reqTrip.scope === 'group' && amLeader) ||
+              (reqTrip.scope === 'solo' && reqTrip.created_by === sessionUserId);
+
+            if (shouldNotify) {
+              const isIntention = reqTrip.status === 'intention';
+              triggerTripNotification(
+                isIntention
+                  ? 'Riders Free • Novo interesse na viagem!'
+                  : 'Riders Free • Presença confirmada!',
+                isIntention
+                  ? `${requesterName} também demonstrou interesse em "${reqTrip.title}".`
+                  : `${requesterName} confirmou presença em "${reqTrip.title}".`
+              );
+            }
+          }
+          refreshData();
+        }
+      )
+      .on(
+        'postgres_changes',
         {
           event: 'UPDATE',
           schema: 'public',
@@ -360,6 +436,69 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const isAuthenticated = presentationMode || Boolean(sessionUserId);
   const isLeader = currentUser?.role === 'leader' || currentUser?.role === 'admin';
+  const isMetricsAdmin = Boolean(
+    currentUser &&
+      (currentUser.id === METRICS_ADMIN_USER_ID ||
+        (presentationMode && currentUser.id === DEMO_CURRENT_USER_ID))
+  );
+
+  // Rastreia aberturas e tempo ativo de uso do app (app_usage_sessions)
+  useEffect(() => {
+    if (presentationMode || !isSupabaseConfigured || !sessionUserId) return;
+
+    let sessionId: string | null = null;
+    let startedAtMs = Date.now();
+    let cancelled = false;
+
+    const flushDuration = async () => {
+      if (!sessionId) return;
+      const secs = Math.max(1, Math.round((Date.now() - startedAtMs) / 1000));
+      try {
+        await supabase
+          .from('app_usage_sessions')
+          .update({ duration_seconds: secs })
+          .eq('id', sessionId);
+      } catch {
+        // ignora se a tabela ainda não existir no Supabase
+      }
+    };
+
+    const startSession = async () => {
+      startedAtMs = Date.now();
+      try {
+        const { data } = await supabase
+          .from('app_usage_sessions')
+          .insert({
+            user_id: sessionUserId,
+            duration_seconds: 0,
+            platform: Platform.OS,
+            app_version: APP_VERSION,
+          })
+          .select('id')
+          .single();
+        if (!cancelled && data?.id) sessionId = data.id;
+      } catch {
+        // ignora se a tabela ainda não existir no Supabase
+      }
+    };
+
+    startSession();
+    const interval = setInterval(flushDuration, 30_000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        startSession();
+      } else {
+        flushDuration();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      sub.remove();
+      flushDuration();
+    };
+  }, [presentationMode, sessionUserId]);
 
   const isDeviceBlocked = Boolean(
     !presentationMode &&
@@ -417,12 +556,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return riderStats.reduce((acc, item) => acc + item.total_km_completed, 0);
   }, [riderStats]);
 
+  // Agenda/atualiza lembretes de viagens oficiais (sempre ativos: 15, 7, 3 e 1 dia antes às 10h)
+  useEffect(() => {
+    if (presentationMode || !sessionUserId) return;
+    syncGroupTripReminders(trips, true);
+  }, [presentationMode, sessionUserId, trips]);
+
+  // Detecta quando alguém ultrapassa o usuário logado no ranking de quilometragem
+  useEffect(() => {
+    if (presentationMode || !sessionUserId || riderStats.length < 2) return;
+    const myIdx = riderStats.findIndex((s) => s.user_id === sessionUserId);
+    if (myIdx === -1) return;
+    const currentRank = myIdx + 1;
+    const storageKey = `${LAST_RANK_STORAGE_PREFIX}${sessionUserId}`;
+
+    (async () => {
+      try {
+        const rawPrev = await AsyncStorage.getItem(storageKey);
+        const prevRank = rawPrev ? Number(rawPrev) : 0;
+
+        if (
+          notificationPrefs.rankingAlerts &&
+          prevRank > 0 &&
+          currentRank > prevRank
+        ) {
+          const overtaker = riderStats[myIdx - 1];
+          const overtakerName =
+            overtaker?.nickname || overtaker?.full_name || 'Um integrante';
+          await triggerTripNotification(
+            'Riders Free • Ultrapassagem no Ranking!',
+            `${overtakerName} acabou de passar você! Agora você está em #${currentRank} (antes #${prevRank}). Bora rodar!`
+          );
+        }
+
+        await AsyncStorage.setItem(storageKey, String(currentRank));
+      } catch {
+        // ignora erro de storage
+      }
+    })();
+  }, [presentationMode, sessionUserId, riderStats, notificationPrefs.rankingAlerts]);
+
   const updateNotificationPrefs = async (next: Partial<NotificationPreferences>) => {
     const updated = { ...notificationPrefs, ...next };
     setNotificationPrefs(updated);
     await AsyncStorage.setItem(NOTIFY_PREFS_STORAGE_KEY, JSON.stringify(updated));
 
-    if (updated.groupTrips || updated.memberTrips) {
+    if (
+      updated.groupTrips ||
+      updated.memberTrips ||
+      updated.tripReminders ||
+      updated.rankingAlerts
+    ) {
       await requestNotificationPermission();
     }
 
@@ -507,6 +691,117 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
 
     await refreshData();
+  };
+
+  const updateTrip = async (tripId: string, input: CreateTripInput) => {
+    const target = trips.find((t) => t.id === tripId);
+    if (!target || !currentUser) return;
+
+    const canEdit =
+      target.created_by === currentUser.id || (isLeader && target.scope === 'group');
+    if (!canEdit) return;
+
+    const validWaypoints = (input.waypoints ?? []).filter(
+      (w) => w.name.trim() !== '' && w.latitude !== 0 && w.longitude !== 0
+    );
+    const limitedPhotos = (input.initialPhotos ?? []).slice(0, MAX_TRIP_PHOTOS);
+
+    const tripPayload = {
+      title: input.title,
+      destination_name: input.destination_name,
+      city: input.city ?? target.city ?? null,
+      state_uf: input.state_uf ?? target.state_uf ?? null,
+      latitude: input.latitude ?? null,
+      longitude: input.longitude ?? null,
+      waypoints: validWaypoints,
+      trip_date: input.trip_date,
+      return_date: input.return_date ?? null,
+      meeting_time: input.meeting_time ?? null,
+      meeting_point: input.meeting_point ?? null,
+      trip_style: input.trip_style ?? 'bate_e_volta',
+      distance_km: input.distance_km,
+      status: input.status,
+      scope: isLeader ? input.scope : target.scope,
+      is_public: input.is_public,
+      description: input.description ?? null,
+    };
+
+    if (presentationMode || !isSupabaseConfigured) {
+      setTrips((prev) =>
+        prev.map((t) =>
+          t.id === tripId
+            ? {
+                ...t,
+                ...tripPayload,
+                latitude: tripPayload.latitude ?? undefined,
+                longitude: tripPayload.longitude ?? undefined,
+                return_date: tripPayload.return_date ?? undefined,
+                meeting_time: tripPayload.meeting_time ?? undefined,
+                meeting_point: tripPayload.meeting_point ?? undefined,
+                photos: [
+                  ...(t.photos ?? []),
+                  ...limitedPhotos.map((p) => p.uri),
+                ].slice(0, MAX_TRIP_PHOTOS),
+              }
+            : t
+        )
+      );
+      return;
+    }
+
+    const { error } = await supabase
+      .from('trips')
+      .update(tripPayload)
+      .eq('id', tripId);
+
+    if (error) throw error;
+
+    if (limitedPhotos.length > 0) {
+      await addTripPhotos(tripId, limitedPhotos);
+    }
+
+    await refreshData();
+  };
+
+  const deleteTrip = async (tripId: string) => {
+    const target = trips.find((t) => t.id === tripId);
+    if (!target || !currentUser) return;
+
+    const canDelete =
+      target.status === 'completed'
+        ? isLeader
+        : target.created_by === currentUser.id || (isLeader && target.scope === 'group');
+    if (!canDelete) return;
+
+    setTrips((prev) => prev.filter((t) => t.id !== tripId));
+
+    if (!presentationMode && isSupabaseConfigured) {
+      const { error } = await supabase.from('trips').delete().eq('id', tripId);
+      if (error) throw error;
+      await refreshData();
+    }
+  };
+
+  const markTripCompleted = async (tripId: string) => {
+    const target = trips.find((t) => t.id === tripId);
+    if (!target || !currentUser) return;
+
+    const canConfirm =
+      target.created_by === currentUser.id || (isLeader && target.scope === 'group');
+    if (!canConfirm || target.status === 'completed') return;
+
+    setTrips((prev) =>
+      prev.map((t) => (t.id === tripId ? { ...t, status: 'completed' } : t))
+    );
+
+    if (!presentationMode && isSupabaseConfigured) {
+      const { error } = await supabase
+        .from('trips')
+        .update({ status: 'completed' })
+        .eq('id', tripId);
+      if (error) throw error;
+      await refreshData();
+    }
   };
 
   const toggleTripVisibility = async (tripId: string) => {
@@ -735,10 +1030,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const removeMember = async (memberId: string) => {
     if (!isLeader || memberId === currentUser?.id) return;
 
-    setRiders((prev) => prev.filter((r) => r.id !== memberId));
+    // Soft-delete: desativa o acesso preservando todas as viagens e histórico no mapa
+    setRiders((prev) =>
+      prev.map((r) =>
+        r.id === memberId ? { ...r, approval_status: 'blocked' } : r
+      )
+    );
 
     if (!presentationMode && isSupabaseConfigured) {
-      const { error } = await supabase.from('profiles').delete().eq('id', memberId);
+      const { error } = await supabase
+        .from('profiles')
+        .update({ approval_status: 'blocked' })
+        .eq('id', memberId);
       if (error) throw error;
       await refreshData();
     }
@@ -952,6 +1255,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         needsPhoneSetup,
         isLeader,
+        isMetricsAdmin,
         isDeviceBlocked,
         isPendingMemberApproval,
         blockedDevices,
@@ -968,6 +1272,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updateNotificationPrefs,
         sendTestNotification,
         addTrip,
+        updateTrip,
+        deleteTrip,
+        markTripCompleted,
         toggleTripVisibility,
         toggleTripParticipation,
         approveTripParticipation,

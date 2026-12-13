@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Clock, Phone, ShieldAlert } from 'lucide-react-native';
+import { Phone, ShieldAlert } from 'lucide-react-native';
 import { BikeSelector } from '../components/BikeSelector';
 import { ForceUpdateScreen } from '../components/ForceUpdateScreen';
 import { AppProvider, useApp } from '../contexts/AppContext';
@@ -26,9 +26,7 @@ function RootNavigator() {
     isLoading,
     needsPhoneSetup,
     isDeviceBlocked,
-    isPendingMemberApproval,
     updateContactInfo,
-    refreshData,
     signOut,
     colors,
     theme,
@@ -151,36 +149,6 @@ function RootNavigator() {
           onPress={signOut}
         >
           <Text style={styles.saveBtnText}>Sair</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  if (isAuthenticated && isPendingMemberApproval) {
-    return (
-      <View style={[styles.loader, { backgroundColor: colors.bg, padding: 24 }]}>
-        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-        <Clock size={48} color={colors.accent} />
-        <Text style={[styles.modalTitle, { color: colors.text, marginTop: 14, textAlign: 'center' }]}>
-          Cadastro em Análise
-        </Text>
-        <Text style={[styles.modalSub, { color: colors.textMuted }]}>
-          Seu cadastro foi enviado para pré-aprovação da liderança do Riders Free. Assim que um líder aprovar, seu acesso será liberado automaticamente.
-        </Text>
-        <Pressable
-          style={[styles.saveBtn, { backgroundColor: colors.accent, maxWidth: 260 }]}
-          onPress={refreshData}
-        >
-          <Text style={styles.saveBtnText}>Verificar Novamente</Text>
-        </Pressable>
-        <Pressable
-          style={[
-            styles.saveBtn,
-            { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, maxWidth: 260, marginTop: 10 },
-          ]}
-          onPress={signOut}
-        >
-          <Text style={[styles.saveBtnText, { color: colors.text }]}>Sair da Conta</Text>
         </Pressable>
       </View>
     );

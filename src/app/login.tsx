@@ -4,6 +4,7 @@ import {
   Animated,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,6 +17,8 @@ import {
   AlertCircle,
   CheckCircle2,
   Eye,
+  EyeOff,
+  KeyRound,
   Lock,
   LogIn,
   Mail,
@@ -23,6 +26,7 @@ import {
   Phone,
   Sun,
   User,
+  X,
 } from 'lucide-react-native';
 import { BikeSelector } from '../components/BikeSelector';
 import { useApp } from '../contexts/AppContext';
@@ -30,7 +34,7 @@ import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { getDeviceId } from '../utils/deviceId';
 
 export default function LoginScreen() {
-  const { setPresentationMode, isDeviceBlocked, colors, theme, toggleTheme } = useApp();
+  const { isDeviceBlocked, colors, theme, toggleTheme } = useApp();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [bikeBrand, setBikeBrand] = useState('');
@@ -39,8 +43,23 @@ export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetStep, setResetStep] = useState<'email' | 'code'>('email');
+  const [resetCode, setResetCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showResetNewPassword, setShowResetNewPassword] = useState(false);
+  const [showResetConfirmPassword, setShowResetConfirmPassword] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{
+    type: 'error' | 'success';
+    text: string;
+  } | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'error' | 'success';
     text: string;
@@ -135,11 +154,14 @@ export default function LoginScreen() {
         if (error) throw error;
 
         if (data.session) {
-          showFeedback('success', 'Conta criada e conectada com sucesso!');
+          showFeedback(
+            'success',
+            'Conta criada! Seu cadastro está aguardando aprovação de um líder do grupo.'
+          );
         } else {
           showFeedback(
             'success',
-            'Cadastro realizado! Verifique seu e-mail para confirmar a conta antes de entrar.'
+            'Cadastro realizado! Confirme seu e-mail (verifique também a caixa de spam) para fazer login. Após entrar, seu acesso ficará aguardando aprovação de um líder.'
           );
           setIsSignUp(false);
         }
@@ -150,7 +172,9 @@ export default function LoginScreen() {
         });
         if (error) {
           if (error.message.includes('Invalid login credentials')) {
-            throw new Error('E-mail ou senha incorretos (ou conta ainda não cadastrada).');
+            throw new Error(
+              'E-mail ou senha incorretos. Se esqueceu, toque em "Esqueci minha senha" abaixo.'
+            );
           }
           if (error.message.includes('Email not confirmed')) {
             throw new Error('Confirme seu e-mail antes de fazer login.');
@@ -163,6 +187,111 @@ export default function LoginScreen() {
       showFeedback('error', msg);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = () => {
+    setFeedback(null);
+    setResetFeedback(null);
+    setResetEmail(email.trim());
+    setResetCode('');
+    setResetNewPassword('');
+    setResetConfirmPassword('');
+    setResetStep('email');
+    setResetModalOpen(true);
+  };
+
+  const handleSendResetCode = async () => {
+    setResetFeedback(null);
+    if (!isSupabaseConfigured) {
+      setResetFeedback({
+        type: 'error',
+        text: 'Supabase não configurado no .env.',
+      });
+      return;
+    }
+    const targetEmail = resetEmail.trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setResetFeedback({
+        type: 'error',
+        text: 'Informe um e-mail válido.',
+      });
+      return;
+    }
+
+    setResetBusy(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail);
+      if (error) throw error;
+      setResetStep('code');
+      setResetFeedback({
+        type: 'success',
+        text: 'Código enviado! Confira seu e-mail (e a caixa de spam) e digite o código de 6 dígitos abaixo.',
+      });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível enviar o código agora.';
+      setResetFeedback({ type: 'error', text: msg });
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleConfirmResetPassword = async () => {
+    setResetFeedback(null);
+    const cleanCode = resetCode.trim().replace(/\D/g, '');
+    if (cleanCode.length < 6) {
+      setResetFeedback({
+        type: 'error',
+        text: 'Digite o código numérico de 6 dígitos enviado para seu e-mail.',
+      });
+      return;
+    }
+    if (resetNewPassword.length < 6) {
+      setResetFeedback({
+        type: 'error',
+        text: 'A nova senha deve ter pelo menos 6 caracteres.',
+      });
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setResetFeedback({
+        type: 'error',
+        text: 'As duas novas senhas não coincidem.',
+      });
+      return;
+    }
+
+    setResetBusy(true);
+    try {
+      const { error: verifyError } = await supabase.auth.verifyOtp({
+        email: resetEmail.trim(),
+        token: cleanCode,
+        type: 'recovery',
+      });
+      if (verifyError) {
+        throw new Error('Código inválido ou expirado. Solicite um novo código.');
+      }
+
+      const { error: updateError } = await supabase.auth.updateUser({
+        password: resetNewPassword,
+      });
+      if (updateError) throw updateError;
+
+      setResetModalOpen(false);
+      setEmail(resetEmail.trim());
+      setPassword('');
+      showFeedback('success', 'Senha redefinida com sucesso! Você já pode entrar no aplicativo.');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível redefinir a senha agora.';
+      setResetFeedback({ type: 'error', text: msg });
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -327,10 +456,22 @@ export default function LoginScreen() {
               style={[styles.input, { color: colors.text }]}
               placeholder="Senha"
               placeholderTextColor={colors.textSubtle}
-              secureTextEntry
+              secureTextEntry={!showPassword}
               value={password}
               onChangeText={setPassword}
             />
+            <Pressable
+              onPress={() => setShowPassword((v) => !v)}
+              hitSlop={8}
+              style={styles.eyeBtn}
+              accessibilityLabel={showPassword ? 'Ocultar senha' : 'Ver senha'}
+            >
+              {showPassword ? (
+                <EyeOff size={18} color={colors.textSubtle} />
+              ) : (
+                <Eye size={18} color={colors.textSubtle} />
+              )}
+            </Pressable>
           </View>
 
           {isSignUp && (
@@ -345,11 +486,39 @@ export default function LoginScreen() {
                 style={[styles.input, { color: colors.text }]}
                 placeholder="Confirmar senha"
                 placeholderTextColor={colors.textSubtle}
-                secureTextEntry
+                secureTextEntry={!showConfirmPassword}
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
               />
+              <Pressable
+                onPress={() => setShowConfirmPassword((v) => !v)}
+                hitSlop={8}
+                style={styles.eyeBtn}
+                accessibilityLabel={
+                  showConfirmPassword
+                    ? 'Ocultar confirmação de senha'
+                    : 'Ver confirmação de senha'
+                }
+              >
+                {showConfirmPassword ? (
+                  <EyeOff size={18} color={colors.textSubtle} />
+                ) : (
+                  <Eye size={18} color={colors.textSubtle} />
+                )}
+              </Pressable>
             </View>
+          )}
+
+          {!isSignUp && (
+            <Pressable
+              onPress={handleForgotPassword}
+              disabled={loading}
+              style={styles.forgotBtn}
+            >
+              <Text style={[styles.forgotText, { color: colors.accent }]}>
+                Esqueci minha senha
+              </Text>
+            </Pressable>
           )}
 
           <Pressable
@@ -383,20 +552,212 @@ export default function LoginScreen() {
             </Text>
           </Pressable>
 
-          <Pressable
-            style={[
-              styles.demoBtn,
-              { borderColor: colors.accent, backgroundColor: colors.accentSoft },
-            ]}
-            onPress={() => setPresentationMode(true)}
-          >
-            <Eye size={18} color={colors.accent} />
-            <Text style={[styles.demoBtnText, { color: colors.accent }]}>
-              Modo Apresentação (Demo)
-            </Text>
-          </Pressable>
         </Animated.View>
       </ScrollView>
+
+      <Modal
+        visible={resetModalOpen}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setResetModalOpen(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>
+                Recuperar Senha
+              </Text>
+              <Pressable onPress={() => setResetModalOpen(false)} hitSlop={8}>
+                <X size={22} color={colors.textSubtle} />
+              </Pressable>
+            </View>
+
+            <Text style={[styles.modalSub, { color: colors.textSubtle }]}>
+              {resetStep === 'email'
+                ? 'Enviaremos um código de 6 dígitos para o seu e-mail redefinir a senha aqui dentro do app.'
+                : 'Digite o código de 6 dígitos recebido no e-mail e escolha sua nova senha.'}
+            </Text>
+
+            {resetFeedback && (
+              <View
+                style={[
+                  styles.feedbackBox,
+                  {
+                    backgroundColor:
+                      resetFeedback.type === 'error'
+                        ? 'rgba(220, 38, 38, 0.14)'
+                        : colors.accentSoft,
+                    borderColor:
+                      resetFeedback.type === 'error'
+                        ? colors.danger
+                        : colors.success,
+                  },
+                ]}
+              >
+                {resetFeedback.type === 'error' ? (
+                  <AlertCircle size={18} color={colors.danger} />
+                ) : (
+                  <CheckCircle2 size={18} color={colors.success} />
+                )}
+                <Text
+                  style={[
+                    styles.feedbackText,
+                    {
+                      color:
+                        resetFeedback.type === 'error'
+                          ? colors.danger
+                          : colors.success,
+                    },
+                  ]}
+                >
+                  {resetFeedback.text}
+                </Text>
+              </View>
+            )}
+
+            <View
+              style={[
+                styles.inputGroup,
+                { backgroundColor: colors.inputBg, borderColor: colors.border },
+              ]}
+            >
+              <Mail size={18} color={colors.textSubtle} />
+              <TextInput
+                style={[styles.input, { color: colors.text }]}
+                placeholder="Seu e-mail cadastrado"
+                placeholderTextColor={colors.textSubtle}
+                autoCapitalize="none"
+                keyboardType="email-address"
+                value={resetEmail}
+                onChangeText={setResetEmail}
+                editable={!resetBusy}
+              />
+            </View>
+
+            {resetStep === 'code' && (
+              <>
+                <View
+                  style={[
+                    styles.inputGroup,
+                    { backgroundColor: colors.inputBg, borderColor: colors.border },
+                  ]}
+                >
+                  <KeyRound size={18} color={colors.textSubtle} />
+                  <TextInput
+                    style={[styles.input, { color: colors.text }]}
+                    placeholder="Código de 6 dígitos"
+                    placeholderTextColor={colors.textSubtle}
+                    keyboardType="number-pad"
+                    maxLength={8}
+                    value={resetCode}
+                    onChangeText={setResetCode}
+                    editable={!resetBusy}
+                  />
+                </View>
+
+                <View
+                  style={[
+                    styles.inputGroup,
+                    { backgroundColor: colors.inputBg, borderColor: colors.border },
+                  ]}
+                >
+                  <Lock size={18} color={colors.textSubtle} />
+                  <TextInput
+                    style={[styles.input, { color: colors.text }]}
+                    placeholder="Nova senha"
+                    placeholderTextColor={colors.textSubtle}
+                    secureTextEntry={!showResetNewPassword}
+                    value={resetNewPassword}
+                    onChangeText={setResetNewPassword}
+                    editable={!resetBusy}
+                  />
+                  <Pressable
+                    onPress={() => setShowResetNewPassword((v) => !v)}
+                    hitSlop={8}
+                    style={styles.eyeBtn}
+                  >
+                    {showResetNewPassword ? (
+                      <EyeOff size={18} color={colors.textSubtle} />
+                    ) : (
+                      <Eye size={18} color={colors.textSubtle} />
+                    )}
+                  </Pressable>
+                </View>
+
+                <View
+                  style={[
+                    styles.inputGroup,
+                    { backgroundColor: colors.inputBg, borderColor: colors.border },
+                  ]}
+                >
+                  <Lock size={18} color={colors.textSubtle} />
+                  <TextInput
+                    style={[styles.input, { color: colors.text }]}
+                    placeholder="Confirmar nova senha"
+                    placeholderTextColor={colors.textSubtle}
+                    secureTextEntry={!showResetConfirmPassword}
+                    value={resetConfirmPassword}
+                    onChangeText={setResetConfirmPassword}
+                    editable={!resetBusy}
+                  />
+                  <Pressable
+                    onPress={() => setShowResetConfirmPassword((v) => !v)}
+                    hitSlop={8}
+                    style={styles.eyeBtn}
+                  >
+                    {showResetConfirmPassword ? (
+                      <EyeOff size={18} color={colors.textSubtle} />
+                    ) : (
+                      <Eye size={18} color={colors.textSubtle} />
+                    )}
+                  </Pressable>
+                </View>
+              </>
+            )}
+
+            <Pressable
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: colors.accent },
+                resetBusy && styles.disabledBtn,
+              ]}
+              onPress={
+                resetStep === 'email'
+                  ? handleSendResetCode
+                  : handleConfirmResetPassword
+              }
+              disabled={resetBusy}
+            >
+              <Text style={styles.primaryBtnText}>
+                {resetBusy
+                  ? 'Aguarde...'
+                  : resetStep === 'email'
+                  ? 'Enviar código'
+                  : 'Redefinir senha'}
+              </Text>
+            </Pressable>
+
+            {resetStep === 'code' && (
+              <Pressable
+                onPress={handleSendResetCode}
+                disabled={resetBusy}
+                style={styles.switchLink}
+              >
+                <Text style={[styles.switchLinkText, { color: colors.accent }]}>
+                  Reenviar código
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -488,6 +849,20 @@ const styles = StyleSheet.create({
     paddingLeft: 10,
     fontSize: 15,
   },
+  eyeBtn: {
+    padding: 6,
+    marginLeft: 4,
+  },
+  forgotBtn: {
+    alignSelf: 'flex-end',
+    marginTop: -4,
+    marginBottom: 12,
+    paddingVertical: 2,
+  },
+  forgotText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
   primaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -542,5 +917,31 @@ const styles = StyleSheet.create({
   demoBtnText: {
     fontWeight: '700',
     fontSize: 13,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    borderRadius: 20,
+    padding: 20,
+    borderWidth: 1,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  modalTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+  },
+  modalSub: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 14,
   },
 });

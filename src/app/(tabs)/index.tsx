@@ -118,34 +118,21 @@ export default function RidersFreeHomeScreen() {
     if (selectedTrip && calculatedTripKm !== null) {
       return calculatedTripKm;
     }
-    if (statusFilter) {
-      return mapTrips.reduce((acc, t) => acc + t.distance_km, 0);
-    }
-    if (selectedRiderFilter === 'all') return groupTotalKm;
-    if (selectedRiderFilter === 'group') {
-      return completedTrips.reduce((acc, t) => acc + t.distance_km, 0);
-    }
-    const found = riderStats.find((s) => s.user_id === selectedRiderFilter);
-    return found?.total_km_completed ?? 0;
-  }, [
-    selectedTrip,
-    calculatedTripKm,
-    statusFilter,
-    mapTrips,
-    selectedRiderFilter,
-    groupTotalKm,
-    completedTrips,
-    riderStats,
-  ]);
+    return mapTrips.reduce((acc, t) => acc + t.distance_km, 0);
+  }, [selectedTrip, calculatedTripKm, mapTrips]);
 
   const kmLabel = useMemo(() => {
-    if (selectedTrip) return 'Rota (Ida/Volta Teresina)';
-    if (statusFilter === 'completed') return 'KM Realizadas';
-    if (statusFilter === 'planned') return 'KM Marcadas';
-    if (statusFilter === 'intention') return 'KM Intenções';
-    if (selectedRiderFilter === 'all') return 'KM Total do Grupo';
-    if (selectedRiderFilter === 'group') return 'KM Viagens Oficiais';
-    return 'KM do Integrante';
+    if (selectedTrip) return 'Rota (Ida/Volta)';
+    const scopeSuffix =
+      selectedRiderFilter === 'all'
+        ? 'Grupo Todo'
+        : selectedRiderFilter === 'group'
+        ? 'Oficiais'
+        : 'Integrante';
+    if (statusFilter === 'completed') return `KM Realizadas (${scopeSuffix})`;
+    if (statusFilter === 'planned') return `KM Marcadas (${scopeSuffix})`;
+    if (statusFilter === 'intention') return `KM Intenções (${scopeSuffix})`;
+    return `KM Total (${scopeSuffix})`;
   }, [selectedTrip, statusFilter, selectedRiderFilter]);
 
   const currentFilterLabel = useMemo(() => {
@@ -605,7 +592,7 @@ export default function RidersFreeHomeScreen() {
                       {trip.title}
                     </Text>
                     <Text style={[styles.tripMeta, { color: colors.textMuted }]}>
-                      {trip.destination_name} • {trip.trip_date} • {trip.distance_km} km
+                      {trip.destination_name} • {formatBrDate(trip.trip_date)} • {trip.distance_km} km
                     </Text>
                     <Text style={[styles.tripAuthor, { color: colors.textSubtle }]}>
                       Por {formatRiderLabel(author)} •{' '}

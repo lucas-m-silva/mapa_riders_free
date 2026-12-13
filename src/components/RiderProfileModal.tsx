@@ -135,6 +135,31 @@ export function RiderProfileModal({
                 </Text>
               </View>
 
+              {rider.approval_status === 'blocked' && (
+                <View
+                  style={{
+                    alignSelf: 'flex-start',
+                    backgroundColor: 'rgba(220, 38, 38, 0.14)',
+                    borderColor: colors.danger,
+                    borderWidth: 1,
+                    borderRadius: 999,
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    marginBottom: 8,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: colors.danger,
+                      fontSize: 11,
+                      fontWeight: '800',
+                    }}
+                  >
+                    Não faz mais parte do grupo
+                  </Text>
+                </View>
+              )}
+
               {rider.phone ? (
                 <View style={styles.infoRow}>
                   <Phone size={14} color={colors.textSubtle} />
