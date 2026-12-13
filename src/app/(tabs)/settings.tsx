@@ -71,6 +71,12 @@ export default function SettingsScreen() {
   const [uploadingTarget, setUploadingTarget] = useState<'avatar' | 'cover' | null>(null);
   const [photoMenuTarget, setPhotoMenuTarget] = useState<'avatar' | 'cover' | null>(null);
 
+  const hasProfileChanges =
+    phone.trim() !== (currentUser?.phone ?? '').trim() ||
+    bikeBrand !== (currentUser?.bike_brand ?? '') ||
+    bikeModel !== (currentUser?.bike_model ?? '') ||
+    (bikeCc ?? null) !== (currentUser?.bike_cc ?? null);
+
   const showAlert = (title: string, msg: string) => {
     if (Platform.OS === 'web') window.alert(`${title}: ${msg}`);
     else Alert.alert(title, msg);
@@ -261,16 +267,18 @@ export default function SettingsScreen() {
             }}
           />
 
-          <Pressable
-            style={[styles.saveBtn, { backgroundColor: colors.accent }]}
-            onPress={handleSaveProfile}
-            disabled={saving}
-          >
-            <Save size={16} color="#fff" />
-            <Text style={styles.saveBtnText}>
-              {saving ? 'Salvando...' : 'Salvar Contato e Moto'}
-            </Text>
-          </Pressable>
+          {hasProfileChanges && (
+            <Pressable
+              style={[styles.saveBtn, { backgroundColor: colors.accent }]}
+              onPress={handleSaveProfile}
+              disabled={saving}
+            >
+              <Save size={16} color="#fff" />
+              <Text style={styles.saveBtnText}>
+                {saving ? 'Salvando...' : 'Salvar Contato e Moto'}
+              </Text>
+            </Pressable>
+          )}
         </View>
       </View>
 

@@ -20,6 +20,7 @@ import { getDeviceId } from '../utils/deviceId';
 import { APP_VERSION } from '../utils/version';
 import {
   BlockedDevice,
+  formatRiderLabel,
   MAX_TRIP_PHOTOS,
   NotificationPreferences,
   Place,
@@ -143,6 +144,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const tripsRef = useRef(trips);
   tripsRef.current = trips;
 
+  const hasLoadedOnceRef = useRef(false);
+
   useEffect(() => {
     (async () => {
       try {
@@ -210,7 +213,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     const author = ridersRef.current.find((r) => r.id === trip.created_by);
-    const authorName = author?.nickname || author?.full_name || 'Um integrante';
+    const authorName = author ? formatRiderLabel(author, true) : 'Um integrante';
 
     const brDate = formatBrDate(trip.trip_date);
     if (trip.scope === 'group') {
@@ -231,10 +234,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setRiders(DEMO_RIDERS);
       setPlaces(DEMO_PLACES);
       setTrips(DEMO_TRIPS);
+      hasLoadedOnceRef.current = true;
       return;
     }
 
-    setIsLoading(true);
+    if (!hasLoadedOnceRef.current) {
+      setIsLoading(true);
+    }
     try {
       const [profilesRes, placesRes, tripsRes, participantsRes, mediaRes, blockedRes] =
         await Promise.all([
@@ -286,6 +292,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
       }
     } finally {
+      hasLoadedOnceRef.current = true;
       setIsLoading(false);
     }
   };
@@ -325,8 +332,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const me = ridersRef.current.find((r) => r.id === sessionUserId);
           const amLeader = me?.role === 'leader' || me?.role === 'admin';
           const requester = ridersRef.current.find((r) => r.id === inserted.user_id);
-          const requesterName =
-            requester?.nickname || requester?.full_name || 'Um integrante';
+          const requesterName = requester
+            ? formatRiderLabel(requester, true)
+            : 'Um integrante';
           const reqTrip = inserted.trip_id
             ? tripsRef.current.find((t) => t.id === inserted.trip_id)
             : undefined;
@@ -581,8 +589,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           currentRank > prevRank
         ) {
           const overtaker = riderStats[myIdx - 1];
-          const overtakerName =
-            overtaker?.nickname || overtaker?.full_name || 'Um integrante';
+          const overtakerRider = overtaker
+            ? ridersRef.current.find((r) => r.id === overtaker.user_id)
+            : undefined;
+          const overtakerName = overtakerRider
+            ? formatRiderLabel(overtakerRider, true)
+            : overtaker?.full_name || overtaker?.nickname || 'Um integrante';
           await triggerTripNotification(
             'Riders Free • Ultrapassagem no Ranking!',
             `${overtakerName} acabou de passar você! Agora você está em #${currentRank} (antes #${prevRank}). Bora rodar!`
