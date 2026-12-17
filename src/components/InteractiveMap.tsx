@@ -10,6 +10,7 @@ import { TERESINA_COORDS } from '../utils/routing';
 interface InteractiveMapProps {
   trips: Trip[];
   selectedTripId?: string | null;
+  selectedTripCalculatedKm?: number | null;
   routeCoordinates?: [number, number][];
   onSelectTrip?: (tripId: string) => void;
   onInteractionChange?: (active: boolean) => void;
@@ -19,6 +20,7 @@ interface InteractiveMapProps {
 export function InteractiveMap({
   trips,
   selectedTripId,
+  selectedTripCalculatedKm = null,
   routeCoordinates = [],
   onSelectTrip,
   onInteractionChange,
@@ -109,27 +111,38 @@ export function InteractiveMap({
     }[] = [];
 
     trips.forEach((t) => {
-      const subtitle = `${t.status === 'completed' ? 'Realizada' : t.status === 'planned' ? 'Marcada' : 'Intenção'} • ${t.distance_km} km • ${formatBrDate(t.trip_date)}`;
       const isSelected = t.id === selectedTripId;
+      const shownKm =
+        isSelected && typeof selectedTripCalculatedKm === 'number'
+          ? selectedTripCalculatedKm
+          : t.distance_km;
+      const subtitle = `${t.status === 'completed' ? 'Realizada' : t.status === 'planned' ? 'Marcada' : 'Intenção'} • ${shownKm} km • ${formatBrDate(t.trip_date)}`;
 
+      const extraWaypoints = t.waypoints ?? [];
       if (typeof t.latitude === 'number' && typeof t.longitude === 'number') {
         tripMarkers.push({
           id: t.id,
           lat: t.latitude,
           lng: t.longitude,
-          title: t.title,
+          title:
+            extraWaypoints.length > 0
+              ? `${t.title} (1ª Parada: ${t.destination_name})`
+              : t.title,
           subtitle,
           kind: t.status,
           selected: isSelected,
         });
       }
 
-      (t.waypoints ?? []).forEach((wp, idx) => {
+      extraWaypoints.forEach((wp, idx) => {
+        const isFinal = idx === extraWaypoints.length - 1;
         tripMarkers.push({
           id: t.id,
           lat: wp.latitude,
           lng: wp.longitude,
-          title: `${t.title} (Parada ${idx + 2}: ${wp.name})`,
+          title: isFinal
+            ? `${t.title} (Destino Final: ${wp.name})`
+            : `${t.title} (${idx + 2}ª Parada: ${wp.name})`,
           subtitle,
           kind: t.status,
           selected: isSelected,
@@ -413,7 +426,7 @@ export function InteractiveMap({
   </script>
 </body>
 </html>`;
-  }, [trips, selectedTripId, routeCoordinates, isLight]);
+  }, [trips, selectedTripId, selectedTripCalculatedKm, routeCoordinates, isLight]);
 
   const handleWebViewMessage = (event: WebViewMessageEvent) => {
     try {

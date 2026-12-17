@@ -8,23 +8,34 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Bike, ChevronDown, X } from 'lucide-react-native';
+import { Bike, Calendar, ChevronDown, X } from 'lucide-react-native';
 import { useApp } from '../contexts/AppContext';
 import {
   MOTORCYCLE_BRANDS,
   MOTORCYCLES_BR,
 } from '../data/motorcyclesBr';
 
+const BIKE_YEAR_OPTIONS: number[] = Array.from(
+  { length: new Date().getFullYear() + 1 - 1985 + 1 },
+  (_, idx) => new Date().getFullYear() + 1 - idx
+);
+
 interface BikeSelectorProps {
   brand: string;
   model: string;
   cc: number | null;
-  onChange: (next: { brand: string; model: string; cc: number | null }) => void;
+  year?: number | null;
+  onChange: (next: {
+    brand: string;
+    model: string;
+    cc: number | null;
+    year?: number | null;
+  }) => void;
 }
 
-export function BikeSelector({ brand, model, cc, onChange }: BikeSelectorProps) {
+export function BikeSelector({ brand, model, cc, year = null, onChange }: BikeSelectorProps) {
   const { colors } = useApp();
-  const [pickerType, setPickerType] = useState<'brand' | 'model' | null>(null);
+  const [pickerType, setPickerType] = useState<'brand' | 'model' | 'year' | null>(null);
   const [customModel, setCustomModel] = useState('');
 
   const modelsForBrand = brand ? MOTORCYCLES_BR[brand] ?? [] : [];
@@ -35,6 +46,7 @@ export function BikeSelector({ brand, model, cc, onChange }: BikeSelectorProps) 
       brand: selectedBrand,
       model: firstModel?.model ?? '',
       cc: firstModel?.cc ?? null,
+      year,
     });
     setPickerType(null);
   };
@@ -44,6 +56,17 @@ export function BikeSelector({ brand, model, cc, onChange }: BikeSelectorProps) 
       brand,
       model: selectedModel,
       cc: autoCc,
+      year,
+    });
+    setPickerType(null);
+  };
+
+  const selectYear = (selectedYear: number) => {
+    onChange({
+      brand,
+      model,
+      cc,
+      year: selectedYear,
     });
     setPickerType(null);
   };
@@ -91,6 +114,26 @@ export function BikeSelector({ brand, model, cc, onChange }: BikeSelectorProps) 
         <ChevronDown size={17} color={colors.textSubtle} />
       </Pressable>
 
+      {/* Ano da Moto */}
+      <Pressable
+        style={[
+          styles.selectRow,
+          { backgroundColor: colors.inputBg, borderColor: colors.border },
+        ]}
+        onPress={() => setPickerType('year')}
+      >
+        <Calendar size={17} color={colors.textSubtle} />
+        <Text
+          style={[
+            styles.selectText,
+            { color: year ? colors.text : colors.textSubtle },
+          ]}
+        >
+          {year ? `Ano ${year}` : 'Selecionar Ano da Moto'}
+        </Text>
+        <ChevronDown size={17} color={colors.textSubtle} />
+      </Pressable>
+
       {/* Modelo customizado caso selecione Outra */}
       {brand === 'Outra' && (
         <TextInput
@@ -107,7 +150,7 @@ export function BikeSelector({ brand, model, cc, onChange }: BikeSelectorProps) 
           value={customModel || (model !== 'Outro Modelo' ? model : '')}
           onChangeText={(txt) => {
             setCustomModel(txt);
-            onChange({ brand, model: txt || 'Outro Modelo', cc });
+            onChange({ brand, model: txt || 'Outro Modelo', cc, year });
           }}
         />
       )}
@@ -131,6 +174,8 @@ export function BikeSelector({ brand, model, cc, onChange }: BikeSelectorProps) 
               <Text style={[styles.modalTitle, { color: colors.text }]}>
                 {pickerType === 'brand'
                   ? 'Escolha a Marca'
+                  : pickerType === 'year'
+                  ? 'Escolha o Ano da Moto'
                   : `Modelos ${brand}`}
               </Text>
               <Pressable onPress={() => setPickerType(null)}>
@@ -169,6 +214,23 @@ export function BikeSelector({ brand, model, cc, onChange }: BikeSelectorProps) 
                   >
                     <Text style={[styles.optionText, { color: colors.text }]}>
                       {m.model}
+                    </Text>
+                  </Pressable>
+                ))}
+
+              {pickerType === 'year' &&
+                BIKE_YEAR_OPTIONS.map((y) => (
+                  <Pressable
+                    key={y}
+                    style={[
+                      styles.optionItem,
+                      { borderBottomColor: colors.border },
+                      year === y && { backgroundColor: colors.accentSoft },
+                    ]}
+                    onPress={() => selectYear(y)}
+                  >
+                    <Text style={[styles.optionText, { color: colors.text }]}>
+                      {y}
                     </Text>
                   </Pressable>
                 ))}

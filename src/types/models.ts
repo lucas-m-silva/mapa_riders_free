@@ -33,6 +33,7 @@ export const TRIP_STYLE_LABELS: Record<TripStyle, string> = {
 
 export type UserRole = 'admin' | 'leader' | 'member';
 export type MemberApprovalStatus = 'pending' | 'approved' | 'blocked';
+export type RiderType = 'piloto' | 'mochilinha';
 
 export interface BlockedDevice {
   device_id: string;
@@ -46,6 +47,37 @@ export interface NotificationPreferences {
   tripReminders: boolean;
   rankingAlerts: boolean;
   mutedRiderIds?: string[];
+}
+
+export interface FuelPreferences {
+  gasolineKmPerL?: number | null;
+  ethanolKmPerL?: number | null;
+  gasolinePrice?: number | null;
+  ethanolPrice?: number | null;
+  preferredFuel?: 'gasoline' | 'ethanol';
+  isFlexOverride?: boolean | null;
+}
+
+export interface MaintenanceHistoryEntry {
+  date: string; // YYYY-MM-DD
+  km: number;
+  cost?: number | null;
+  note?: string;
+}
+
+export interface MaintenanceItemRecord {
+  lastDoneKm?: number | null;
+  lastDoneDate?: string | null; // YYYY-MM-DD
+  customIntervalKm?: number | null;
+  customIntervalMonths?: number | null;
+  notes?: string;
+  history?: MaintenanceHistoryEntry[];
+}
+
+export interface BikeMaintenanceData {
+  currentOdometerKm: number;
+  updatedAt?: string;
+  items: Record<string, MaintenanceItemRecord>;
 }
 
 export type ImageAsset = string | number;
@@ -65,19 +97,28 @@ export interface RiderProfile {
   bike_brand?: string | null;
   bike_model?: string | null;
   bike_cc?: number | null;
+  bike_year?: number | null;
   role: UserRole;
+  rider_type?: RiderType | null;
   approval_status?: MemberApprovalStatus;
   device_id?: string | null;
   notify_group_trips?: boolean;
   notify_member_trips?: boolean;
+  fuel_prefs?: FuelPreferences | null;
+  maintenance_data?: BikeMaintenanceData | null;
 }
 
 export function formatRiderLabel(
-  rider?: Pick<RiderProfile, 'nickname' | 'full_name' | 'bike_model'> | null,
+  rider?: Pick<RiderProfile, 'nickname' | 'full_name' | 'bike_model' | 'rider_type'> | null,
   _useFullName = true
 ): string {
   if (!rider) return 'Integrante';
   const name = rider.full_name || rider.nickname || 'Integrante';
+  if (rider.rider_type === 'mochilinha') {
+    return rider.bike_model
+      ? `${name} - Mochilinha (${rider.bike_model})`
+      : `${name} - Mochilinha`;
+  }
   return rider.bike_model ? `${name} - ${rider.bike_model}` : name;
 }
 

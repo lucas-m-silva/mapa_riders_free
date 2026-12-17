@@ -1,5 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,10 +21,12 @@ import {
   Camera,
   ChevronRight,
   Eye,
+  Fuel,
   Image as ImageIcon,
   LogOut,
   Pencil,
   Phone,
+  RotateCcw,
   Save,
   Trash2,
   User,
@@ -32,7 +34,12 @@ import {
 } from 'lucide-react-native';
 import { BikeSelector } from '../../components/BikeSelector';
 import { useApp } from '../../contexts/AppContext';
-import { formatRiderLabel, toImageSource } from '../../types/models';
+import {
+  DEFAULT_ETHANOL_PRICE,
+  DEFAULT_GASOLINE_PRICE,
+} from '../../data/motorcycleMaintenanceDb';
+import { formatCurrencyBr, formatRiderLabel, RiderType, toImageSource } from '../../types/models';
+import { resolveFuelPreferences } from '../../utils/fuelCost';
 
 export default function SettingsScreen() {
   const {
@@ -43,6 +50,8 @@ export default function SettingsScreen() {
     setPresentationMode,
     notificationPrefs,
     updateNotificationPrefs,
+    fuelPrefs,
+    updateFuelPrefs,
     signOut,
     colors,
     updateContactInfo,
@@ -64,18 +73,123 @@ export default function SettingsScreen() {
   };
 
   const [phone, setPhone] = useState(currentUser?.phone ?? '');
+  const [riderType, setRiderType] = useState<RiderType>(
+    currentUser?.rider_type === 'mochilinha' ? 'mochilinha' : 'piloto'
+  );
   const [bikeBrand, setBikeBrand] = useState(currentUser?.bike_brand ?? '');
   const [bikeModel, setBikeModel] = useState(currentUser?.bike_model ?? '');
   const [bikeCc, setBikeCc] = useState<number | null>(currentUser?.bike_cc ?? null);
+  const [bikeYear, setBikeYear] = useState<number | null>(currentUser?.bike_year ?? null);
   const [saving, setSaving] = useState(false);
   const [uploadingTarget, setUploadingTarget] = useState<'avatar' | 'cover' | null>(null);
   const [photoMenuTarget, setPhotoMenuTarget] = useState<'avatar' | 'cover' | null>(null);
 
   const hasProfileChanges =
     phone.trim() !== (currentUser?.phone ?? '').trim() ||
+    riderType !== (currentUser?.rider_type === 'mochilinha' ? 'mochilinha' : 'piloto') ||
     bikeBrand !== (currentUser?.bike_brand ?? '') ||
     bikeModel !== (currentUser?.bike_model ?? '') ||
-    (bikeCc ?? null) !== (currentUser?.bike_cc ?? null);
+    (bikeCc ?? null) !== (currentUser?.bike_cc ?? null) ||
+    (bikeYear ?? null) !== (currentUser?.bike_year ?? null);
+
+  // Preferências personalizadas de consumo e combustível (baseadas na moto selecionada)
+  const resolvedFuel = useMemo(
+    () =>
+      resolveFuelPreferences(
+        { bike_brand: bikeBrand, bike_model: bikeModel, bike_cc: bikeCc },
+        fuelPrefs
+      ),
+    [bikeBrand, bikeModel, bikeCc, fuelPrefs]
+  );
+
+  const [gasKmLText, setGasKmLText] = useState(
+    String(resolvedFuel.gasolineKmPerL).replace('.', ',')
+  );
+  const [ethKmLText, setEthKmLText] = useState(
+    resolvedFuel.ethanolKmPerL
+      ? String(resolvedFuel.ethanolKmPerL).replace('.', ',')
+      : ''
+  );
+  const [gasPriceText, setGasPriceText] = useState(
+    resolvedFuel.gasolinePrice.toFixed(2).replace('.', ',')
+  );
+  const [ethPriceText, setEthPriceText] = useState(
+    resolvedFuel.ethanolPrice.toFixed(2).replace('.', ',')
+  );
+  const [isFlexLocal, setIsFlexLocal] = useState(resolvedFuel.isFlex);
+  const [preferredFuelLocal, setPreferredFuelLocal] = useState<'gasoline' | 'ethanol'>(
+    resolvedFuel.preferredFuel
+  );
+  const [savingFuel, setSavingFuel] = useState(false);
+
+  useEffect(() => {
+    setGasKmLText(String(resolvedFuel.gasolineKmPerL).replace('.', ','));
+    setEthKmLText(
+      resolvedFuel.ethanolKmPerL
+        ? String(resolvedFuel.ethanolKmPerL).replace('.', ',')
+        : String(Number((resolvedFuel.gasolineKmPerL * 0.7).toFixed(1))).replace('.', ',')
+    );
+    setGasPriceText(resolvedFuel.gasolinePrice.toFixed(2).replace('.', ','));
+    setEthPriceText(resolvedFuel.ethanolPrice.toFixed(2).replace('.', ','));
+    setIsFlexLocal(resolvedFuel.isFlex);
+    setPreferredFuelLocal(resolvedFuel.preferredFuel);
+  }, [resolvedFuel]);
+
+  const parseDecimal = (raw: string): number => {
+    const n = Number(raw.replace(',', '.').replace(/[^\d.]/g, ''));
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  const liveGasKmL = parseDecimal(gasKmLText);
+  const liveEthKmL = parseDecimal(ethKmLText);
+  const liveGasPrice = parseDecimal(gasPriceText);
+  const liveEthPrice = parseDecimal(ethPriceText);
+
+  const hasFuelChanges =
+    Math.abs(liveGasKmL - resolvedFuel.gasolineKmPerL) > 0.01 ||
+    Math.abs(liveGasPrice - resolvedFuel.gasolinePrice) > 0.005 ||
+    isFlexLocal !== resolvedFuel.isFlex ||
+    preferredFuelLocal !== resolvedFuel.preferredFuel ||
+    (isFlexLocal &&
+      (Math.abs(liveEthKmL - (resolvedFuel.ethanolKmPerL ?? 0)) > 0.01 ||
+        Math.abs(liveEthPrice - resolvedFuel.ethanolPrice) > 0.005));
+
+  const handleSaveFuelPrefs = async () => {
+    if (resolvedFuel.spec.coolingType === 'electric') return;
+    if (liveGasKmL <= 0 || liveGasPrice <= 0) {
+      showAlert('Valores inválidos', 'Informe consumo (km/L) e preço da gasolina maiores que zero.');
+      return;
+    }
+    if (isFlexLocal && (liveEthKmL <= 0 || liveEthPrice <= 0)) {
+      showAlert('Valores inválidos', 'Informe consumo (km/L) e preço do etanol maiores que zero.');
+      return;
+    }
+
+    setSavingFuel(true);
+    try {
+      const defaultGasKm = resolvedFuel.spec.gasolineKmPerL || 28;
+      const defaultEthKm =
+        resolvedFuel.spec.ethanolKmPerL ?? Number((defaultGasKm * 0.7).toFixed(1));
+      await updateFuelPrefs({
+        gasolineKmPerL: Math.abs(liveGasKmL - defaultGasKm) < 0.01 ? null : Number(liveGasKmL.toFixed(1)),
+        ethanolKmPerL: isFlexLocal
+          ? Math.abs(liveEthKmL - defaultEthKm) < 0.01
+            ? null
+            : Number(liveEthKmL.toFixed(1))
+          : null,
+        gasolinePrice: Number(liveGasPrice.toFixed(2)),
+        ethanolPrice: Number((liveEthPrice || DEFAULT_ETHANOL_PRICE).toFixed(2)),
+        preferredFuel: isFlexLocal ? preferredFuelLocal : 'gasoline',
+        isFlexOverride: isFlexLocal === resolvedFuel.spec.isFlex ? null : isFlexLocal,
+      });
+      showAlert('Salvo', 'Consumo e preços de combustível salvos na sua conta!');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar combustível.';
+      showAlert('Erro', msg);
+    } finally {
+      setSavingFuel(false);
+    }
+  };
 
   const showAlert = (title: string, msg: string) => {
     if (Platform.OS === 'web') window.alert(`${title}: ${msg}`);
@@ -163,6 +277,8 @@ export default function SettingsScreen() {
         brand: bikeBrand,
         model: bikeModel,
         cc: bikeCc,
+        year: bikeYear,
+        riderType,
       });
       showAlert('Salvo', 'Dados de contato e moto atualizados!');
     } catch (err: unknown) {
@@ -260,12 +376,55 @@ export default function SettingsScreen() {
             brand={bikeBrand}
             model={bikeModel}
             cc={bikeCc}
+            year={bikeYear}
             onChange={(next) => {
               setBikeBrand(next.brand);
               setBikeModel(next.model);
               setBikeCc(next.cc);
+              if (next.year !== undefined) setBikeYear(next.year);
             }}
           />
+
+          <View style={{ marginBottom: 12 }}>
+            <Text style={[styles.meta, { color: colors.textSubtle, marginBottom: 6, fontWeight: '700' }]}>
+              Classificação no grupo
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {(
+                [
+                  { key: 'piloto', label: 'Piloto' },
+                  { key: 'mochilinha', label: 'Mochilinha (Garupa)' },
+                ] as { key: RiderType; label: string }[]
+              ).map((opt) => {
+                const active = riderType === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setRiderType(opt.key)}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 10,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      alignItems: 'center',
+                      backgroundColor: active ? colors.accent : colors.inputBg,
+                      borderColor: active ? colors.accent : colors.border,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: active ? '#FFFFFF' : colors.text,
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
 
           {hasProfileChanges && (
             <Pressable
@@ -281,6 +440,292 @@ export default function SettingsScreen() {
           )}
         </View>
       </View>
+
+      {/* Consumo & Preços de Combustível (Personalizado por Usuário) */}
+      {resolvedFuel.spec.coolingType !== 'electric' && (
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={[styles.rowLeft, { marginBottom: 4 }]}>
+            <Fuel size={20} color={colors.accent} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: colors.text, marginBottom: 0 }]}>
+                Consumo & Combustível
+              </Text>
+              <Text style={[styles.meta, { color: colors.textSubtle }]}>
+                Base usada para estimar o custo das suas viagens (ida e volta).
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.fuelGridRow}>
+            <View style={{ flex: 1 }}>
+              <View style={styles.fuelLabelRow}>
+                <Text style={[styles.fuelLabel, { color: colors.textMuted }]}>
+                  Gasolina (km/L)
+                </Text>
+                {Math.abs(liveGasKmL - (resolvedFuel.spec.gasolineKmPerL || 28)) > 0.01 && (
+                  <Pressable
+                    onPress={() =>
+                      setGasKmLText(
+                        String(resolvedFuel.spec.gasolineKmPerL || 28).replace('.', ',')
+                      )
+                    }
+                    hitSlop={6}
+                  >
+                    <RotateCcw size={13} color={colors.accent} />
+                  </Pressable>
+                )}
+              </View>
+              <TextInput
+                style={[
+                  styles.fuelInput,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor: colors.border,
+                    color: colors.text,
+                  },
+                ]}
+                keyboardType="decimal-pad"
+                value={gasKmLText}
+                onChangeText={setGasKmLText}
+                placeholder="Ex: 26"
+                placeholderTextColor={colors.textSubtle}
+              />
+              <Text style={[styles.fuelHint, { color: colors.textSubtle }]}>
+                Padrão moto: {resolvedFuel.spec.gasolineKmPerL} km/L
+              </Text>
+            </View>
+
+            <View style={{ flex: 1 }}>
+              <View style={styles.fuelLabelRow}>
+                <Text style={[styles.fuelLabel, { color: colors.textMuted }]}>
+                  Preço Gasolina (R$)
+                </Text>
+                {Math.abs(liveGasPrice - DEFAULT_GASOLINE_PRICE) > 0.005 && (
+                  <Pressable
+                    onPress={() =>
+                      setGasPriceText(DEFAULT_GASOLINE_PRICE.toFixed(2).replace('.', ','))
+                    }
+                    hitSlop={6}
+                  >
+                    <RotateCcw size={13} color={colors.accent} />
+                  </Pressable>
+                )}
+              </View>
+              <TextInput
+                style={[
+                  styles.fuelInput,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor: colors.border,
+                    color: colors.text,
+                  },
+                ]}
+                keyboardType="decimal-pad"
+                value={gasPriceText}
+                onChangeText={setGasPriceText}
+                placeholder="6,80"
+                placeholderTextColor={colors.textSubtle}
+              />
+              <Text style={[styles.fuelHint, { color: colors.textSubtle }]}>
+                Padrão: R$ 6,80/L
+              </Text>
+            </View>
+          </View>
+
+          <View
+            style={[
+              styles.rowBetween,
+              {
+                marginTop: 10,
+                paddingTop: 10,
+                borderTopWidth: 1,
+                borderTopColor: colors.border,
+              },
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.prefTitle, { color: colors.text, fontSize: 13 }]}>
+                Moto Flex (Etanol / Gasolina)
+              </Text>
+              <Text style={[styles.meta, { color: colors.textSubtle }]}>
+                Ativa o campo de consumo e preço do etanol.
+              </Text>
+            </View>
+            <Switch
+              value={isFlexLocal}
+              onValueChange={(v) => {
+                setIsFlexLocal(v);
+                if (!v) setPreferredFuelLocal('gasoline');
+              }}
+              trackColor={{ false: '#64748B', true: colors.accent }}
+              thumbColor={isFlexLocal ? '#FFFFFF' : '#E2E8F0'}
+              {...({ activeThumbColor: '#FFFFFF' } as Record<string, unknown>)}
+            />
+          </View>
+
+          {isFlexLocal && (
+            <>
+              <View style={[styles.fuelGridRow, { marginTop: 10 }]}>
+                <View style={{ flex: 1 }}>
+                  <View style={styles.fuelLabelRow}>
+                    <Text style={[styles.fuelLabel, { color: colors.textMuted }]}>
+                      Etanol (km/L)
+                    </Text>
+                    {Math.abs(
+                      liveEthKmL -
+                        (resolvedFuel.spec.ethanolKmPerL ??
+                          Number((resolvedFuel.spec.gasolineKmPerL * 0.7).toFixed(1)))
+                    ) > 0.01 && (
+                      <Pressable
+                        onPress={() => {
+                          const defEth =
+                            resolvedFuel.spec.ethanolKmPerL ??
+                            Number((resolvedFuel.spec.gasolineKmPerL * 0.7).toFixed(1));
+                          setEthKmLText(String(defEth).replace('.', ','));
+                        }}
+                        hitSlop={6}
+                      >
+                        <RotateCcw size={13} color={colors.accent} />
+                      </Pressable>
+                    )}
+                  </View>
+                  <TextInput
+                    style={[
+                      styles.fuelInput,
+                      {
+                        backgroundColor: colors.inputBg,
+                        borderColor: colors.border,
+                        color: colors.text,
+                      },
+                    ]}
+                    keyboardType="decimal-pad"
+                    value={ethKmLText}
+                    onChangeText={setEthKmLText}
+                    placeholder="Ex: 20"
+                    placeholderTextColor={colors.textSubtle}
+                  />
+                  <Text style={[styles.fuelHint, { color: colors.textSubtle }]}>
+                    Padrão moto:{' '}
+                    {resolvedFuel.spec.ethanolKmPerL ??
+                      Number((resolvedFuel.spec.gasolineKmPerL * 0.7).toFixed(1))}{' '}
+                    km/L
+                  </Text>
+                </View>
+
+                <View style={{ flex: 1 }}>
+                  <View style={styles.fuelLabelRow}>
+                    <Text style={[styles.fuelLabel, { color: colors.textMuted }]}>
+                      Preço Etanol (R$)
+                    </Text>
+                    {Math.abs(liveEthPrice - DEFAULT_ETHANOL_PRICE) > 0.005 && (
+                      <Pressable
+                        onPress={() =>
+                          setEthPriceText(DEFAULT_ETHANOL_PRICE.toFixed(2).replace('.', ','))
+                        }
+                        hitSlop={6}
+                      >
+                        <RotateCcw size={13} color={colors.accent} />
+                      </Pressable>
+                    )}
+                  </View>
+                  <TextInput
+                    style={[
+                      styles.fuelInput,
+                      {
+                        backgroundColor: colors.inputBg,
+                        borderColor: colors.border,
+                        color: colors.text,
+                      },
+                    ]}
+                    keyboardType="decimal-pad"
+                    value={ethPriceText}
+                    onChangeText={setEthPriceText}
+                    placeholder="4,50"
+                    placeholderTextColor={colors.textSubtle}
+                  />
+                  <Text style={[styles.fuelHint, { color: colors.textSubtle }]}>
+                    Padrão: R$ 4,50/L
+                  </Text>
+                </View>
+              </View>
+
+              <View style={{ marginTop: 10 }}>
+                <Text style={[styles.fuelLabel, { color: colors.textMuted, marginBottom: 6 }]}>
+                  Combustível principal nas estimativas
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {(
+                    [
+                      { key: 'gasoline', label: 'Gasolina' },
+                      { key: 'ethanol', label: 'Etanol' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = preferredFuelLocal === opt.key;
+                    return (
+                      <Pressable
+                        key={opt.key}
+                        onPress={() => setPreferredFuelLocal(opt.key)}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 9,
+                          borderRadius: 9,
+                          borderWidth: 1,
+                          alignItems: 'center',
+                          backgroundColor: active ? colors.accent : colors.inputBg,
+                          borderColor: active ? colors.accent : colors.border,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '700',
+                            color: active ? '#fff' : colors.text,
+                          }}
+                        >
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            </>
+          )}
+
+          {liveGasKmL > 0 && liveGasPrice > 0 && (
+            <View
+              style={[
+                styles.fuelPreviewBox,
+                { backgroundColor: colors.inputBg, borderColor: colors.border },
+              ]}
+            >
+              <Text style={{ fontSize: 11, color: colors.textMuted, fontWeight: '600' }}>
+                Custo a cada 100 km:{' '}
+                <Text style={{ color: colors.accent, fontWeight: '800' }}>
+                  {formatCurrencyBr((100 / liveGasKmL) * liveGasPrice)}
+                </Text>{' '}
+                (Gasolina)
+                {isFlexLocal && liveEthKmL > 0 && liveEthPrice > 0
+                  ? ` • ${formatCurrencyBr((100 / liveEthKmL) * liveEthPrice)} (Etanol)`
+                  : ''}
+              </Text>
+            </View>
+          )}
+
+          {hasFuelChanges && (
+            <Pressable
+              style={[styles.saveBtn, { backgroundColor: colors.accent, marginTop: 12 }]}
+              onPress={handleSaveFuelPrefs}
+              disabled={savingFuel}
+            >
+              <Save size={16} color="#fff" />
+              <Text style={styles.saveBtnText}>
+                {savingFuel ? 'Salvando...' : 'Salvar Consumo e Combustível'}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      )}
 
       {/* Preferências de Notificação */}
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -751,6 +1196,40 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 14 },
+  fuelGridRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 10,
+  },
+  fuelLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  fuelLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  fuelInput: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  fuelHint: {
+    fontSize: 10,
+    marginTop: 3,
+  },
+  fuelPreviewBox: {
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',

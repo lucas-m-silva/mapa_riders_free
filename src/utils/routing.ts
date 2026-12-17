@@ -35,8 +35,8 @@ export async function calculateRouteFromTeresina(
 }
 
 /**
- * Calcula a rota rodoviária encadeada saindo da Padaria Arte Pão (Teresina)
- * passando por todas as paradas cadastradas.
+ * Calcula a rota rodoviária encadeada saindo da Padaria Arte Pão (Teresina),
+ * passando por todas as paradas na ordem cadastrada e retornando à origem (ida e volta real).
  */
 export async function calculateMultiStopRouteFromTeresina(
   stops: { latitude: number; longitude: number }[]
@@ -45,39 +45,68 @@ export async function calculateMultiStopRouteFromTeresina(
     return { roundTripKm: 0, oneWayKm: 0, coordinates: [] };
   }
 
-  const allPoints = [TERESINA_COORDS, ...stops];
-  const coordString = allPoints.map((p) => `${p.longitude},${p.latitude}`).join(';');
+  const outboundPoints = [TERESINA_COORDS, ...stops];
+  const loopPoints = [TERESINA_COORDS, ...stops, TERESINA_COORDS];
+  const outboundCoordString = outboundPoints
+    .map((p) => `${p.longitude},${p.latitude}`)
+    .join(';');
+  const loopCoordString = loopPoints
+    .map((p) => `${p.longitude},${p.latitude}`)
+    .join(';');
 
   try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${coordString}?overview=full&geometries=geojson`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('OSRM unavailable');
-    const json = await res.json();
-    const route = json?.routes?.[0];
-    if (!route) throw new Error('No route found');
+    const outboundUrl = `https://router.project-osrm.org/route/v1/driving/${outboundCoordString}?overview=full&geometries=geojson`;
+    const loopUrl = `https://router.project-osrm.org/route/v1/driving/${loopCoordString}?overview=false`;
 
-    const oneWayKm = Math.round(route.distance / 1000);
-    const roundTripKm = oneWayKm * 2;
-    const coordinates: [number, number][] = (route.geometry?.coordinates ?? []).map(
-      (pt: [number, number]) => [pt[1], pt[0]]
-    );
+    const [outboundRes, loopRes] = await Promise.all([
+      fetch(outboundUrl),
+      fetch(loopUrl),
+    ]);
+    if (!outboundRes.ok) throw new Error('OSRM unavailable');
+    const outboundJson = await outboundRes.json();
+    const outboundRoute = outboundJson?.routes?.[0];
+    if (!outboundRoute) throw new Error('No route found');
+
+    const oneWayKm = Math.round(outboundRoute.distance / 1000);
+    let roundTripKm = oneWayKm * 2;
+    if (loopRes.ok) {
+      const loopJson = await loopRes.json();
+      const loopRoute = loopJson?.routes?.[0];
+      if (loopRoute && typeof loopRoute.distance === 'number') {
+        roundTripKm = Math.round(loopRoute.distance / 1000);
+      }
+    }
+
+    const coordinates: [number, number][] = (
+      outboundRoute.geometry?.coordinates ?? []
+    ).map((pt: [number, number]) => [pt[1], pt[0]]);
 
     return { roundTripKm, oneWayKm, coordinates };
   } catch {
     let totalOneWay = 0;
-    for (let i = 0; i < allPoints.length - 1; i++) {
+    for (let i = 0; i < outboundPoints.length - 1; i++) {
       totalOneWay += haversineKm(
-        allPoints[i].latitude,
-        allPoints[i].longitude,
-        allPoints[i + 1].latitude,
-        allPoints[i + 1].longitude
+        outboundPoints[i].latitude,
+        outboundPoints[i].longitude,
+        outboundPoints[i + 1].latitude,
+        outboundPoints[i + 1].longitude
+      );
+    }
+    let totalLoop = 0;
+    for (let i = 0; i < loopPoints.length - 1; i++) {
+      totalLoop += haversineKm(
+        loopPoints[i].latitude,
+        loopPoints[i].longitude,
+        loopPoints[i + 1].latitude,
+        loopPoints[i + 1].longitude
       );
     }
     const oneWayKm = Math.max(1, Math.round(totalOneWay));
+    const roundTripKm = Math.max(2, Math.round(totalLoop));
     return {
-      roundTripKm: oneWayKm * 2,
+      roundTripKm,
       oneWayKm,
-      coordinates: allPoints.map((p) => [p.latitude, p.longitude]),
+      coordinates: outboundPoints.map((p) => [p.latitude, p.longitude]),
     };
   }
 }

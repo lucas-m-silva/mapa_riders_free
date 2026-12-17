@@ -12,15 +12,21 @@ import {
 import {
   Activity,
   BarChart3,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Shield,
   Smartphone,
   TrendingUp,
   Users,
+  Wrench,
 } from 'lucide-react-native';
-import { useApp } from '../../contexts/AppContext';
+import { formatBrDate } from '../../components/DateTimePickerField';
+import { METRICS_ADMIN_USER_ID, useApp } from '../../contexts/AppContext';
+import { DEMO_CURRENT_USER_ID } from '../../data/demoData';
+import { getBikeManualSpec } from '../../data/motorcycleMaintenanceDb';
 import { isSupabaseConfigured, supabase } from '../../services/supabase';
-import { formatRiderLabel, toImageSource } from '../../types/models';
+import { formatCurrencyBr, formatRiderLabel, toImageSource } from '../../types/models';
 
 type PeriodKey = 'day' | 'month' | 'year' | 'all';
 
@@ -56,11 +62,12 @@ function formatDateTimeBr(iso: string): string {
 }
 
 export default function MetricsScreen() {
-  const { colors, isMetricsAdmin, presentationMode, riders, trips, riderStats } = useApp();
+  const { colors, isMetricsAdmin, presentationMode, riders, trips, riderStats, currentUser, maintenanceData } = useApp();
   const [period, setPeriod] = useState<PeriodKey>('month');
   const [sessions, setSessions] = useState<UsageSessionRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [missingTable, setMissingTable] = useState(false);
+  const [expandedMaintRiderId, setExpandedMaintRiderId] = useState<string | null>(null);
 
   const buildDemoSessions = (): UsageSessionRow[] => {
     const now = Date.now();
@@ -139,14 +146,19 @@ export default function MetricsScreen() {
     });
   }, [sessions, period]);
 
+  const isIgnoredInTotals = (userId: string) =>
+    userId === METRICS_ADMIN_USER_ID ||
+    (presentationMode && userId === DEMO_CURRENT_USER_ID);
+
   const summary = useMemo(() => {
-    const totalOpens = filteredSessions.length;
-    const totalSeconds = filteredSessions.reduce(
+    const countedSessions = filteredSessions.filter((s) => !isIgnoredInTotals(s.user_id));
+    const totalOpens = countedSessions.length;
+    const totalSeconds = countedSessions.reduce(
       (acc, s) => acc + Number(s.duration_seconds || 0),
       0
     );
     const avgSeconds = totalOpens > 0 ? totalSeconds / totalOpens : 0;
-    const activeUsersSet = new Set(filteredSessions.map((s) => s.user_id));
+    const activeUsersSet = new Set(countedSessions.map((s) => s.user_id));
 
     let androidCount = 0;
     let webCount = 0;
@@ -156,8 +168,10 @@ export default function MetricsScreen() {
     >();
 
     filteredSessions.forEach((s) => {
-      if (s.platform === 'web') webCount += 1;
-      else androidCount += 1;
+      if (!isIgnoredInTotals(s.user_id)) {
+        if (s.platform === 'web') webCount += 1;
+        else androidCount += 1;
+      }
 
       const cur = byUser.get(s.user_id) ?? {
         opens: 0,
@@ -178,6 +192,7 @@ export default function MetricsScreen() {
       .map(([userId, stats]) => ({
         rider: riders.find((r) => r.id === userId),
         userId,
+        notCounted: isIgnoredInTotals(userId),
         ...stats,
       }))
       .sort((a, b) => b.seconds - a.seconds);
@@ -191,7 +206,7 @@ export default function MetricsScreen() {
       webCount,
       userRows,
     };
-  }, [filteredSessions, riders]);
+  }, [filteredSessions, riders, presentationMode]);
 
   const groupInsights = useMemo(() => {
     const activeMembers = riders.filter((r) => r.approval_status !== 'blocked').length;
@@ -204,6 +219,95 @@ export default function MetricsScreen() {
 
     return { activeMembers, inactiveMembers, avgKmPerActive, mostPopularTrip };
   }, [riders, riderStats, trips]);
+
+  // Visão consolidada das manutenções registradas pelos integrantes
+  const maintenanceInsights = useMemo(() => {
+    const memberRows = riders
+      .map((rider) => {
+        const rawData =
+          rider.id === currentUser?.id && maintenanceData.currentOdometerKm > 0
+            ? maintenanceData
+            : rider.maintenance_data;
+        if (!rawData) return null;
+
+        const spec = getBikeManualSpec(
+          rider.bike_brand,
+          rider.bike_model,
+          rider.bike_cc,
+          rider.bike_year
+        );
+        const titleMap = new Map<string, string>();
+        spec.items.forEach((s) => titleMap.set(s.key, s.title));
+        titleMap.set('tires', 'Pneus');
+        titleMap.set('bearings', 'Rolamentos / Caixa de Direção');
+
+        const itemsObj = rawData.items ?? {};
+        const trackedKeys = Object.keys(itemsObj).filter(
+          (k) =>
+            itemsObj[k]?.lastDoneKm != null ||
+            Boolean(itemsObj[k]?.lastDoneDate) ||
+            (itemsObj[k]?.history?.length ?? 0) > 0
+        );
+
+        const logs: {
+          itemTitle: string;
+          date: string;
+          km: number;
+          cost: number;
+          note?: string;
+        }[] = [];
+
+        trackedKeys.forEach((key) => {
+          const rec = itemsObj[key];
+          const itemTitle = titleMap.get(key) ?? key;
+          const hist = rec?.history ?? [];
+          if (hist.length > 0) {
+            hist.forEach((h) => {
+              logs.push({
+                itemTitle,
+                date: h.date,
+                km: Number(h.km ?? 0),
+                cost: Number(h.cost ?? 0),
+                note: h.note,
+              });
+            });
+          } else if (rec?.lastDoneKm != null || rec?.lastDoneDate) {
+            logs.push({
+              itemTitle,
+              date: rec.lastDoneDate || '',
+              km: Number(rec.lastDoneKm ?? 0),
+              cost: 0,
+              note: rec.notes,
+            });
+          }
+        });
+
+        logs.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        const totalCost = logs.reduce((acc, l) => acc + l.cost, 0);
+
+        if (rawData.currentOdometerKm <= 0 && logs.length === 0) return null;
+
+        return {
+          rider,
+          odometerKm: Number(rawData.currentOdometerKm ?? 0),
+          trackedItemsCount: trackedKeys.length,
+          logsCount: logs.length,
+          totalCost,
+          logs,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null)
+      .sort((a, b) => b.totalCost - a.totalCost || b.logsCount - a.logsCount);
+
+    const groupTotalSpent = memberRows.reduce((acc, m) => acc + m.totalCost, 0);
+    const groupTotalLogs = memberRows.reduce((acc, m) => acc + m.logsCount, 0);
+
+    return {
+      memberRows,
+      groupTotalSpent,
+      groupTotalLogs,
+    };
+  }, [riders, currentUser?.id, maintenanceData]);
 
   if (!isMetricsAdmin) {
     return (
@@ -371,9 +475,23 @@ export default function MetricsScreen() {
                   )}
 
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.userName, { color: colors.text }]}>
-                      {formatRiderLabel(row.rider, true)}
-                    </Text>
+                    <View style={styles.userNameRow}>
+                      <Text style={[styles.userName, { color: colors.text }]}>
+                        {formatRiderLabel(row.rider, true)}
+                      </Text>
+                      {row.notCounted && (
+                        <View
+                          style={[
+                            styles.notCountedBadge,
+                            { backgroundColor: colors.inputBg, borderColor: colors.border },
+                          ]}
+                        >
+                          <Text style={[styles.notCountedText, { color: colors.textSubtle }]}>
+                            Não contabilizado
+                          </Text>
+                        </View>
+                      )}
+                    </View>
                     <Text style={[styles.userMeta, { color: colors.textMuted }]}>
                       {row.opens} {row.opens === 1 ? 'abertura' : 'aberturas'} • Tempo total:{' '}
                       <Text style={{ color: colors.accent, fontWeight: '700' }}>
@@ -390,6 +508,144 @@ export default function MetricsScreen() {
                 </View>
               ))
             )}
+
+            {/* Seção: Manutenções dos Integrantes */}
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  marginTop: 14,
+                },
+              ]}
+            >
+              <View style={styles.cardHeaderRow}>
+                <Wrench size={17} color={colors.accent} />
+                <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>
+                  Manutenções dos Integrantes ({maintenanceInsights.memberRows.length})
+                </Text>
+              </View>
+              <Text style={[styles.insightLine, { color: colors.textMuted }]}>
+                • Total de registros de manutenção:{' '}
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
+                  {maintenanceInsights.groupTotalLogs}
+                </Text>
+              </Text>
+              <Text style={[styles.insightLine, { color: colors.textMuted }]}>
+                • Total investido em peças/serviços no grupo:{' '}
+                <Text style={{ color: colors.accent, fontWeight: '800' }}>
+                  {formatCurrencyBr(maintenanceInsights.groupTotalSpent)}
+                </Text>
+              </Text>
+
+              {maintenanceInsights.memberRows.length === 0 ? (
+                <Text style={[styles.userSub, { color: colors.textSubtle, marginTop: 6 }]}>
+                  Nenhum integrante registrou manutenções ainda.
+                </Text>
+              ) : (
+                <View style={{ marginTop: 8, gap: 8 }}>
+                  {maintenanceInsights.memberRows.map((m) => {
+                    const isOpen = expandedMaintRiderId === m.rider.id;
+                    return (
+                      <View
+                        key={`maint-${m.rider.id}`}
+                        style={[
+                          styles.maintMemberCard,
+                          {
+                            backgroundColor: colors.inputBg,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Pressable
+                          onPress={() =>
+                            setExpandedMaintRiderId((prev) =>
+                              prev === m.rider.id ? null : m.rider.id
+                            )
+                          }
+                          style={styles.maintMemberHeader}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.userName, { color: colors.text }]}>
+                              {formatRiderLabel(m.rider, true)}
+                              {m.rider.bike_year ? ` (${m.rider.bike_year})` : ''}
+                            </Text>
+                            <Text style={[styles.userSub, { color: colors.textMuted }]}>
+                              Odômetro: {m.odometerKm.toLocaleString('pt-BR')} km •{' '}
+                              {m.logsCount} {m.logsCount === 1 ? 'registro' : 'registros'} •{' '}
+                              <Text style={{ color: colors.accent, fontWeight: '800' }}>
+                                {formatCurrencyBr(m.totalCost)}
+                              </Text>
+                            </Text>
+                          </View>
+                          {isOpen ? (
+                            <ChevronUp size={16} color={colors.textSubtle} />
+                          ) : (
+                            <ChevronDown size={16} color={colors.textSubtle} />
+                          )}
+                        </Pressable>
+
+                        {isOpen && (
+                          <View
+                            style={[
+                              styles.maintLogsWrap,
+                              { borderTopColor: colors.border },
+                            ]}
+                          >
+                            {m.logs.length === 0 ? (
+                              <Text style={[styles.userSub, { color: colors.textSubtle }]}>
+                                Apenas odômetro informado até o momento.
+                              </Text>
+                            ) : (
+                              m.logs.slice(0, 12).map((log, idx) => (
+                                <View
+                                  key={`mlog-${m.rider.id}-${idx}`}
+                                  style={styles.maintLogRow}
+                                >
+                                  <View style={{ flex: 1 }}>
+                                    <Text
+                                      style={{
+                                        fontSize: 12,
+                                        fontWeight: '700',
+                                        color: colors.text,
+                                      }}
+                                    >
+                                      {log.itemTitle}
+                                    </Text>
+                                    <Text
+                                      style={{
+                                        fontSize: 11,
+                                        color: colors.textSubtle,
+                                      }}
+                                    >
+                                      {log.date ? formatBrDate(log.date) : 'Sem data'} •{' '}
+                                      {log.km.toLocaleString('pt-BR')} km
+                                      {log.note ? ` • ${log.note}` : ''}
+                                    </Text>
+                                  </View>
+                                  {log.cost > 0 && (
+                                    <Text
+                                      style={{
+                                        fontSize: 12,
+                                        fontWeight: '800',
+                                        color: colors.accent,
+                                      }}
+                                    >
+                                      {formatCurrencyBr(log.cost)}
+                                    </Text>
+                                  )}
+                                </View>
+                              ))
+                            )}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
           </>
         )}
       </ScrollView>
@@ -483,7 +739,46 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  userNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
   userName: { fontSize: 14, fontWeight: '700' },
+  notCountedBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  notCountedText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
   userMeta: { fontSize: 12, marginTop: 2 },
   userSub: { fontSize: 11, marginTop: 2 },
+  maintMemberCard: {
+    borderRadius: 11,
+    borderWidth: 1,
+    padding: 10,
+  },
+  maintMemberHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  maintLogsWrap: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    gap: 6,
+  },
+  maintLogRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
 });

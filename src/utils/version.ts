@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 
 export const APP_VERSION: string =
-  Constants.expoConfig?.version ?? '1.0.0';
+  Constants.expoConfig?.version ?? '1.1.0';
 
 /**
  * Compara duas versões no formato semver (ex: "1.0.0" vs "1.1.0").

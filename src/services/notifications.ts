@@ -1,7 +1,8 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { formatBrDate } from '../components/DateTimePickerField';
-import { formatCurrencyBr, Trip } from '../types/models';
+import { BikeManualSpec } from '../data/motorcycleMaintenanceDb';
+import { BikeMaintenanceData, formatCurrencyBr, Trip } from '../types/models';
 
 const REMINDER_OFFSETS: { days: number; label: string; copy: (title: string, brDate: string) => string }[] = [
   {
@@ -208,4 +209,145 @@ export async function syncGroupTripReminders(
   } catch {
     // ignora falhas de agendamento em dispositivos sem suporte
   }
+}
+
+const MAINTENANCE_REMINDER_OFFSETS = [
+  { days: 15, label: 'em 15 dias' },
+  { days: 3, label: 'em 3 dias' },
+  { days: 0, label: 'hoje' },
+];
+
+function computeDueIsoDate(lastDoneIso: string, intervalMonths: number): string | null {
+  const parts = lastDoneIso.split('-').map((n) => Number(n));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
+  d.setMonth(d.getMonth() + intervalMonths);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Agenda lembretes locais às 10h da manhã para manutenções da moto que possuem
+ * controle por data (15 dias antes, 3 dias antes e no dia do vencimento).
+ */
+export async function syncMaintenanceReminders(
+  maintenanceData: BikeMaintenanceData,
+  bikeSpec: BikeManualSpec
+): Promise<void> {
+  if (Platform.OS === 'web') return;
+
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    for (const item of scheduled) {
+      if (item.content.data?.kind === 'maintenance_reminder') {
+        await Notifications.cancelScheduledNotificationAsync(item.identifier);
+      }
+    }
+
+    const granted = await requestNotificationPermission();
+    if (!granted) return;
+
+    const now = Date.now();
+    const records = maintenanceData.items ?? {};
+
+    for (const spec of bikeSpec.items) {
+      const rec = records[spec.key];
+      if (!rec?.lastDoneDate) continue;
+
+      const effectiveMonths =
+        rec.customIntervalMonths !== undefined && rec.customIntervalMonths !== null
+          ? Number(rec.customIntervalMonths)
+          : spec.defaultIntervalMonths;
+      if (!effectiveMonths || effectiveMonths <= 0) continue;
+
+      const dueIso = computeDueIsoDate(rec.lastDoneDate, effectiveMonths);
+      if (!dueIso) continue;
+      const brDue = formatBrDate(dueIso);
+
+      for (const offset of MAINTENANCE_REMINDER_OFFSETS) {
+        const triggerDate = parseTripDateAt10AM(dueIso, offset.days);
+        if (!triggerDate || triggerDate.getTime() <= now + 60_000) continue;
+
+        const title =
+          offset.days === 0
+            ? `Riders Free • Manutenção hoje (${spec.title})`
+            : `Riders Free • Manutenção ${offset.label}`;
+        const body =
+          offset.days === 0
+            ? `Chegou a data limite (${brDue}) para ${spec.title} da sua ${bikeSpec.model}.`
+            : `${spec.title} da sua ${bikeSpec.model} vence ${offset.label} (${brDue}). Programe a troca!`;
+
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title,
+            body,
+            sound: true,
+            data: {
+              kind: 'maintenance_reminder',
+              itemKey: spec.key,
+              daysBefore: offset.days,
+            },
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: triggerDate,
+          },
+        });
+      }
+    }
+  } catch {
+    // ignora falhas em dispositivos sem suporte
+  }
+}
+
+/**
+ * Retorna títulos de manutenções já vencidas por data ou por KM (para alerta diário).
+ */
+export function getOverdueMaintenanceAlerts(
+  maintenanceData: BikeMaintenanceData,
+  bikeSpec: BikeManualSpec
+): string[] {
+  const overdueTitles: string[] = [];
+  const odometer = Number(maintenanceData.currentOdometerKm ?? 0);
+  const records = maintenanceData.items ?? {};
+  const now = Date.now();
+
+  for (const spec of bikeSpec.items) {
+    const rec = records[spec.key];
+    if (!rec) continue;
+
+    const effectiveKm =
+      rec.customIntervalKm !== undefined && rec.customIntervalKm !== null
+        ? Number(rec.customIntervalKm)
+        : spec.defaultIntervalKm;
+    const effectiveMonths =
+      rec.customIntervalMonths !== undefined && rec.customIntervalMonths !== null
+        ? Number(rec.customIntervalMonths)
+        : spec.defaultIntervalMonths;
+
+    const kmOverdue =
+      effectiveKm > 0 &&
+      rec.lastDoneKm != null &&
+      odometer > 0 &&
+      odometer >= rec.lastDoneKm + effectiveKm;
+
+    let dateOverdue = false;
+    if (effectiveMonths > 0 && rec.lastDoneDate) {
+      const dueIso = computeDueIsoDate(rec.lastDoneDate, effectiveMonths);
+      if (dueIso) {
+        const endOfDue = parseIsoEndOfDay(dueIso);
+        if (endOfDue && now > endOfDue.getTime()) {
+          dateOverdue = true;
+        }
+      }
+    }
+
+    if (kmOverdue || dateOverdue) {
+      overdueTitles.push(spec.title);
+    }
+  }
+
+  return overdueTitles;
 }

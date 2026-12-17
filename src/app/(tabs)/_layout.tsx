@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BarChart3, Clock, Compass, MapPin, Menu, Moon, RefreshCw, Settings, Shield, Sun, Users, X } from 'lucide-react-native';
+import { BarChart3, Clock, Compass, MapPin, Menu, Moon, RefreshCw, Settings, Shield, Sun, Users, Wrench, X } from 'lucide-react-native';
 import { useApp } from '../../contexts/AppContext';
 import { formatRiderLabel, toImageSource } from '../../types/models';
 import { APP_VERSION } from '../../utils/version';
@@ -18,6 +18,7 @@ import { APP_VERSION } from '../../utils/version';
 const BASE_MENU_ITEMS = [
   { label: 'Mapa & Resumo', path: '/(tabs)', match: '/', icon: MapPin },
   { label: 'Rotas & Viagens', path: '/(tabs)/trips', match: '/trips', icon: Compass },
+  { label: 'Manutenção', path: '/(tabs)/maintenance', match: '/maintenance', icon: Wrench },
   { label: 'Integrantes', path: '/(tabs)/riders', match: '/riders', icon: Users },
   { label: 'Ajustes', path: '/(tabs)/settings', match: '/settings', icon: Settings },
 ] as const;
@@ -29,13 +30,14 @@ export default function AppDrawerLayout() {
     BASE_MENU_ITEMS[0],
     BASE_MENU_ITEMS[1],
     BASE_MENU_ITEMS[2],
+    BASE_MENU_ITEMS[3],
     ...(isLeader
       ? [{ label: 'Liderança', path: '/(tabs)/leaders' as const, match: '/leaders', icon: Shield }]
       : []),
     ...(isMetricsAdmin
       ? [{ label: 'Métricas', path: '/(tabs)/metrics' as const, match: '/metrics', icon: BarChart3 }]
       : []),
-    BASE_MENU_ITEMS[3],
+    BASE_MENU_ITEMS[4],
   ];
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -81,7 +83,7 @@ export default function AppDrawerLayout() {
             <Menu size={20} color={colors.text} />
           </Pressable>
           <Text style={[styles.headerTitle, { color: colors.text }]}>
-            Riders Free Beta
+            Riders Free
           </Text>
         </View>
 

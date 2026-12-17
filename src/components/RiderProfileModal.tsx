@@ -18,7 +18,7 @@ import {
   User,
   X,
 } from 'lucide-react-native';
-import { useApp } from '../contexts/AppContext';
+import { METRICS_ADMIN_USER_ID, useApp } from '../contexts/AppContext';
 import { formatRiderLabel, RiderProfile, toImageSource } from '../types/models';
 import { formatBrDate } from './DateTimePickerField';
 import { WhatsAppIcon } from './WhatsAppIcon';
@@ -52,7 +52,8 @@ export function RiderProfileModal({
 
   if (!rider) return null;
 
-  const isLeader = rider.role === 'leader' || rider.role === 'admin';
+  const isLeader =
+    rider.role === 'leader' && rider.id !== METRICS_ADMIN_USER_ID;
 
   const openWhatsApp = () => {
     if (!rider.phone) return;
@@ -122,6 +123,18 @@ export function RiderProfileModal({
                 {isLeader && (
                   <View style={[styles.roleBadge, { backgroundColor: colors.accentSoft }]}>
                     <Text style={[styles.roleText, { color: colors.accent }]}>Líder</Text>
+                  </View>
+                )}
+                {rider.rider_type === 'mochilinha' && (
+                  <View
+                    style={[
+                      styles.roleBadge,
+                      { backgroundColor: 'rgba(168, 85, 247, 0.16)' },
+                    ]}
+                  >
+                    <Text style={[styles.roleText, { color: '#C084FC' }]}>
+                      Mochilinha
+                    </Text>
                   </View>
                 )}
               </View>

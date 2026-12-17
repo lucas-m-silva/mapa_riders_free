@@ -40,6 +40,7 @@ function RootNavigator() {
   const [bikeBrand, setBikeBrand] = useState('');
   const [bikeModel, setBikeModel] = useState('');
   const [bikeCc, setBikeCc] = useState<number | null>(null);
+  const [bikeYear, setBikeYear] = useState<number | null>(null);
   const [savingPhone, setSavingPhone] = useState(false);
 
   const [forceUpdate, setForceUpdate] = useState<{
@@ -105,6 +106,7 @@ function RootNavigator() {
         brand: bikeBrand || undefined,
         model: bikeModel || undefined,
         cc: bikeCc,
+        year: bikeYear,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erro ao salvar contato.';
@@ -144,7 +146,7 @@ function RootNavigator() {
               <Menu size={20} color={colors.text} />
             </View>
             <Text style={{ fontSize: 19, fontWeight: '900', color: colors.text }}>
-              Riders Free Beta
+              Riders Free
             </Text>
           </View>
           <Pressable
@@ -258,10 +260,12 @@ function RootNavigator() {
               brand={bikeBrand}
               model={bikeModel}
               cc={bikeCc}
+              year={bikeYear}
               onChange={(next) => {
                 setBikeBrand(next.brand);
                 setBikeModel(next.model);
                 setBikeCc(next.cc);
+                if (next.year !== undefined) setBikeYear(next.year);
               }}
             />
 

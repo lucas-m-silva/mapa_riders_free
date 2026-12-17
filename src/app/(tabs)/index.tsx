@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Eye,
   Filter,
+  Fuel,
   Gauge,
   Navigation,
   UserCheck,
@@ -32,12 +33,14 @@ import { TripPaymentAndPeriodBanner } from '../../components/TripOptionalDetails
 import { WhatsAppIcon } from '../../components/WhatsAppIcon';
 import { useApp } from '../../contexts/AppContext';
 import {
+  formatCurrencyBr,
   formatRiderLabel,
   isConfirmationClosed,
   toImageSource,
   TRIP_STYLE_LABELS,
   TripStatus,
 } from '../../types/models';
+import { estimateTripFuelCost } from '../../utils/fuelCost';
 import {
   buildGoogleMapsRouteUrl,
   buildWhatsAppUrl,
@@ -49,6 +52,7 @@ export default function RidersFreeHomeScreen() {
     colors,
     presentationMode,
     currentUser,
+    fuelPrefs,
     isLeader,
     riders,
     visibleTrips,
@@ -117,6 +121,13 @@ export default function RidersFreeHomeScreen() {
         : null,
     [selectedTrip, riders]
   );
+
+  const selectedFuelEstimate = useMemo(() => {
+    if (!selectedTrip) return null;
+    const km = calculatedTripKm ?? selectedTrip.distance_km;
+    if (!km || km <= 0) return null;
+    return estimateTripFuelCost(km, currentUser, fuelPrefs);
+  }, [selectedTrip, calculatedTripKm, currentUser, fuelPrefs]);
 
   const displayedKm = useMemo(() => {
     if (selectedTrip && calculatedTripKm !== null) {
@@ -283,6 +294,7 @@ export default function RidersFreeHomeScreen() {
           <InteractiveMap
             trips={mapTrips}
             selectedTripId={selectedTripId}
+            selectedTripCalculatedKm={calculatedTripKm}
             routeCoordinates={routeCoords}
             onSelectTrip={handleSelectTrip}
             onInteractionChange={setMapDragging}
@@ -328,11 +340,27 @@ export default function RidersFreeHomeScreen() {
                     {selectedTrip.title}
                   </Text>
                   <Text style={[styles.selectedMeta, { color: colors.textMuted }]}>
-                    {selectedTrip.destination_name} • Ida: {formatBrDate(selectedTrip.trip_date)}
+                    {selectedTrip.destination_name}
+                    {(selectedTrip.waypoints ?? []).length > 0
+                      ? ` → ${selectedTrip.waypoints!.map((w) => w.name).join(' → ')}`
+                      : ''}{' '}
+                    • Ida: {formatBrDate(selectedTrip.trip_date)}
                     {selectedTrip.return_date
                       ? ` • Volta: ${formatBrDate(selectedTrip.return_date)}`
                       : ''}
                   </Text>
+                  {(selectedTrip.waypoints ?? []).length > 0 && (
+                    <Text style={[styles.selectedMeta, { color: colors.textMuted }]}>
+                      Sequência: 1ª Parada {selectedTrip.destination_name} →{' '}
+                      {selectedTrip.waypoints!
+                        .map((w, idx) =>
+                          idx === selectedTrip.waypoints!.length - 1
+                            ? `Destino Final: ${w.name}`
+                            : `${idx + 2}ª Parada: ${w.name}`
+                        )
+                        .join(' → ')}
+                    </Text>
+                  )}
                   <Text style={[styles.selectedMeta, { color: colors.accent }]}>
                     Rota calculada (Padaria Arte Pão ida/volta):{' '}
                     {(calculatedTripKm ?? selectedTrip.distance_km).toLocaleString('pt-BR')} km
@@ -349,9 +377,42 @@ export default function RidersFreeHomeScreen() {
                     {selectedTrip.scope === 'group' ? 'Viagem Oficial' : 'Solo'}
                   </Text>
                 </View>
-                <Pressable onPress={clearSelectedTrip}>
-                  <X size={20} color={colors.textSubtle} />
-                </Pressable>
+                <View style={styles.selectedHeaderRight}>
+                  <Pressable onPress={clearSelectedTrip} hitSlop={8}>
+                    <X size={20} color={colors.textSubtle} />
+                  </Pressable>
+                  {selectedFuelEstimate && !selectedFuelEstimate.isElectric && selectedFuelEstimate.primaryCost > 0 && (
+                    <View
+                      style={[
+                        styles.fuelCostBadge,
+                        {
+                          backgroundColor: 'rgba(14, 165, 233, 0.16)',
+                          borderColor: 'rgba(14, 165, 233, 0.45)',
+                        },
+                      ]}
+                    >
+                      <View style={styles.fuelBadgeTop}>
+                        <Fuel size={12} color={colors.success} />
+                        <Text style={[styles.fuelBadgeCaption, { color: colors.success }]}>
+                          Est. Combustível
+                        </Text>
+                      </View>
+                      <Text style={[styles.fuelBadgeValue, { color: colors.text }]}>
+                        ~{formatCurrencyBr(selectedFuelEstimate.primaryCost)}
+                      </Text>
+                      <Text style={[styles.fuelBadgeSub, { color: colors.textMuted }]}>
+                        {selectedFuelEstimate.primaryLiters.toFixed(1).replace('.', ',')} L • {selectedFuelEstimate.primaryFuelLabel}
+                      </Text>
+                      {selectedFuelEstimate.isFlex && selectedFuelEstimate.ethanolCost !== null && (
+                        <Text style={[styles.fuelBadgeAlt, { color: colors.textSubtle }]}>
+                          {selectedFuelEstimate.preferredFuel === 'ethanol'
+                            ? `Gasolina: ~${formatCurrencyBr(selectedFuelEstimate.gasolineCost)}`
+                            : `Etanol: ~${formatCurrencyBr(selectedFuelEstimate.ethanolCost)}`}
+                        </Text>
+                      )}
+                    </View>
+                  )}
+                </View>
               </View>
 
               {selectedTrip.description ? (
@@ -625,7 +686,15 @@ export default function RidersFreeHomeScreen() {
                       {trip.title}
                     </Text>
                     <Text style={[styles.tripMeta, { color: colors.textMuted }]}>
-                      {trip.destination_name} • {formatBrDate(trip.trip_date)} • {trip.distance_km} km
+                      {trip.destination_name}
+                      {(trip.waypoints ?? []).length > 0
+                        ? ` → ${trip.waypoints!.map((w) => w.name).join(' → ')}`
+                        : ''}{' '}
+                      • {formatBrDate(trip.trip_date)} •{' '}
+                      {selectedTripId === trip.id && calculatedTripKm !== null
+                        ? calculatedTripKm
+                        : trip.distance_km}{' '}
+                      km
                     </Text>
                     <Text style={[styles.tripAuthor, { color: colors.textSubtle }]}>
                       Por {formatRiderLabel(author)} •{' '}
@@ -916,7 +985,44 @@ const styles = StyleSheet.create({
   selectedHeader: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+    gap: 10,
+  },
+  selectedHeaderRight: {
+    alignItems: 'flex-end',
     gap: 8,
+    flexShrink: 0,
+  },
+  fuelCostBadge: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    alignItems: 'flex-end',
+    minWidth: 112,
+  },
+  fuelBadgeTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  fuelBadgeCaption: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  fuelBadgeValue: {
+    fontSize: 14,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+  fuelBadgeSub: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  fuelBadgeAlt: {
+    fontSize: 9,
+    fontWeight: '600',
+    marginTop: 2,
   },
   selectedTitle: { fontSize: 16, fontWeight: '800' },
   selectedMeta: { fontSize: 12, marginTop: 3, fontWeight: '600' },

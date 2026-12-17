@@ -8,10 +8,13 @@ import {
   DEMO_TRIPS,
 } from '../data/demoData';
 import {
+  getOverdueMaintenanceAlerts,
   requestNotificationPermission,
   syncGroupTripReminders,
+  syncMaintenanceReminders,
   triggerTripNotification,
 } from '../services/notifications';
+import { getBikeManualSpec } from '../data/motorcycleMaintenanceDb';
 import { isR2Configured, uploadFileToR2 } from '../services/r2Storage';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { AppColors, DARK_COLORS, LIGHT_COLORS, ThemeMode } from '../theme/colors';
@@ -19,15 +22,18 @@ import { formatBrDate } from '../components/DateTimePickerField';
 import { getDeviceId } from '../utils/deviceId';
 import { APP_VERSION } from '../utils/version';
 import {
+  BikeMaintenanceData,
   BlockedDevice,
   formatCurrencyBr,
   formatRiderLabel,
+  FuelPreferences,
   isConfirmationClosed,
   MAX_TRIP_PHOTOS,
   NotificationPreferences,
   Place,
   RiderKmStats,
   RiderProfile,
+  RiderType,
   Trip,
   TripScope,
   TripStatus,
@@ -38,8 +44,11 @@ import {
 const PRESENTATION_STORAGE_KEY = '@mapa_riders_free:presentation_mode';
 const THEME_STORAGE_KEY = '@mapa_riders_free:theme_mode';
 const NOTIFY_PREFS_STORAGE_KEY = '@mapa_riders_free:notify_prefs';
+const FUEL_PREFS_STORAGE_PREFIX = '@mapa_riders_free:fuel_prefs:';
+const MAINTENANCE_STORAGE_PREFIX = '@mapa_riders_free:maintenance:';
 const LAST_RANK_STORAGE_PREFIX = '@mapa_riders_free:last_rank:';
 const PAYMENT_ALERT_STORAGE_PREFIX = '@mapa_riders_free:pay_alert:';
+const MAINTENANCE_ALERT_STORAGE_PREFIX = '@mapa_riders_free:maint_alert:';
 export const METRICS_ADMIN_USER_ID = 'cdb8de60-19df-4dc3-afbb-b6f50c85a1f4';
 
 export interface CreateTripInput {
@@ -93,6 +102,10 @@ interface AppContextValue {
   setSelectedRiderFilter: (id: string | 'all') => void;
   notificationPrefs: NotificationPreferences;
   updateNotificationPrefs: (next: Partial<NotificationPreferences>) => Promise<void>;
+  fuelPrefs: FuelPreferences;
+  updateFuelPrefs: (next: FuelPreferences) => Promise<void>;
+  maintenanceData: BikeMaintenanceData;
+  updateMaintenanceData: (next: BikeMaintenanceData) => Promise<void>;
   sendTestNotification: () => Promise<void>;
   addTrip: (input: CreateTripInput) => Promise<void>;
   updateTrip: (tripId: string, input: CreateTripInput) => Promise<void>;
@@ -110,7 +123,7 @@ interface AppContextValue {
   toggleLeaderRole: (memberId: string) => Promise<void>;
   updateContactInfo: (
     phone: string,
-    bike?: { brand?: string; model?: string; cc?: number | null }
+    bike?: { brand?: string; model?: string; cc?: number | null; year?: number | null; riderType?: RiderType }
   ) => Promise<void>;
   updateAvatar: (uri: string | null, mimeType?: string) => Promise<void>;
   updateCoverPhoto: (uri: string | null, mimeType?: string) => Promise<void>;
@@ -143,6 +156,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     rankingAlerts: true,
     mutedRiderIds: [],
   });
+  const [fuelPrefs, setFuelPrefs] = useState<FuelPreferences>({});
+  const [maintenanceData, setMaintenanceData] = useState<BikeMaintenanceData>({
+    currentOdometerKm: 0,
+    items: {},
+  });
 
   const prefsRef = useRef(notificationPrefs);
   prefsRef.current = notificationPrefs;
@@ -158,13 +176,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       try {
-        const [savedMode, savedTheme, savedPrefs, devId] = await Promise.all([
+        const [savedMode, savedTheme, savedPrefs, devId, sessionRes] = await Promise.all([
           AsyncStorage.getItem(PRESENTATION_STORAGE_KEY),
           AsyncStorage.getItem(THEME_STORAGE_KEY),
           AsyncStorage.getItem(NOTIFY_PREFS_STORAGE_KEY),
           getDeviceId(),
+          isSupabaseConfigured
+            ? supabase.auth.getSession()
+            : Promise.resolve({ data: { session: null } }),
         ]);
         setLocalDeviceId(devId);
+        setSessionUserId(sessionRes.data.session?.user?.id ?? null);
         if (savedMode !== null) {
           setPresentationModeState(savedMode === 'true');
         }
@@ -187,14 +209,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setIsLoading(false);
       }
     })();
-  }, []);
 
-  useEffect(() => {
     if (!isSupabaseConfigured) return;
-
-    supabase.auth.getSession().then(({ data }) => {
-      setSessionUserId(data.session?.user?.id ?? null);
-    });
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       setSessionUserId(session?.user?.id ?? null);
@@ -464,8 +480,176 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return riders.find((r) => r.id === sessionUserId) ?? null;
   }, [presentationMode, riders, sessionUserId]);
 
+  // Carrega preferências de combustível e manutenção do usuário ativo (Supabase + fallback local)
+  useEffect(() => {
+    const uid = currentUser?.id;
+    if (!uid) return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const [savedFuelRaw, savedMaintRaw] = await Promise.all([
+          AsyncStorage.getItem(`${FUEL_PREFS_STORAGE_PREFIX}${uid}`),
+          AsyncStorage.getItem(`${MAINTENANCE_STORAGE_PREFIX}${uid}`),
+        ]);
+        if (cancelled) return;
+
+        const remoteFuel = currentUser?.fuel_prefs;
+        if (remoteFuel && typeof remoteFuel === 'object') {
+          setFuelPrefs(remoteFuel);
+        } else if (savedFuelRaw) {
+          setFuelPrefs(JSON.parse(savedFuelRaw) as FuelPreferences);
+        } else {
+          setFuelPrefs({});
+        }
+
+        const remoteMaint = currentUser?.maintenance_data;
+        if (remoteMaint && typeof remoteMaint === 'object') {
+          setMaintenanceData({
+            currentOdometerKm: Number(remoteMaint.currentOdometerKm ?? 0),
+            updatedAt: remoteMaint.updatedAt,
+            items: remoteMaint.items ?? {},
+          });
+        } else if (savedMaintRaw) {
+          const parsed = JSON.parse(savedMaintRaw) as BikeMaintenanceData;
+          setMaintenanceData({
+            currentOdometerKm: Number(parsed.currentOdometerKm ?? 0),
+            updatedAt: parsed.updatedAt,
+            items: parsed.items ?? {},
+          });
+        } else if (presentationMode) {
+          // Dados de demonstração realistas para apresentação da aba Manutenção
+          const today = new Date();
+          const monthsAgo = (m: number) => {
+            const d = new Date(today.getFullYear(), today.getMonth() - m, Math.min(today.getDate(), 28));
+            return d.toISOString().slice(0, 10);
+          };
+          setMaintenanceData({
+            currentOdometerKm: 18450,
+            updatedAt: today.toISOString(),
+            items: {
+              engine_oil: {
+                lastDoneKm: 12000,
+                lastDoneDate: monthsAgo(5),
+                notes: 'Motul 5100 10W-30 Semissintético',
+                history: [
+                  { date: monthsAgo(11), km: 6000, cost: 185, note: 'Revisão 6.000 km' },
+                  { date: monthsAgo(5), km: 12000, cost: 210, note: 'Troca óleo + filtro' },
+                ],
+              },
+              oil_filter: {
+                lastDoneKm: 12000,
+                lastDoneDate: monthsAgo(5),
+                notes: 'Filtro original Honda',
+              },
+              air_filter: {
+                lastDoneKm: 1000,
+                lastDoneDate: monthsAgo(14),
+                notes: 'Original de fábrica — próximo da troca aos 18.000 km',
+              },
+              chain_lube: {
+                lastDoneKm: 18050,
+                lastDoneDate: monthsAgo(0),
+                notes: 'Motul C2 Chain Lube',
+              },
+              brake_pads_front: {
+                lastDoneKm: 6000,
+                lastDoneDate: monthsAgo(11),
+                notes: 'Pastilha sinterizada',
+                history: [
+                  { date: monthsAgo(11), km: 6000, cost: 165, note: 'Pastilha dianteira EBC' },
+                ],
+              },
+              brake_fluid: {
+                lastDoneKm: 12000,
+                lastDoneDate: monthsAgo(5),
+                notes: 'DOT 4 trocado na revisão',
+                history: [
+                  { date: monthsAgo(5), km: 12000, cost: 85, note: 'Fluido DOT 4 Motul' },
+                ],
+              },
+              tire_front: {
+                lastDoneKm: 12000,
+                lastDoneDate: monthsAgo(5),
+                notes: 'Pirelli Scorpion Trail II (Dianteiro)',
+                history: [
+                  { date: monthsAgo(5), km: 12000, cost: 520, note: 'Pneu dianteiro novo' },
+                ],
+              },
+              tire_rear: {
+                lastDoneKm: 12000,
+                lastDoneDate: monthsAgo(3),
+                notes: 'Pirelli Scorpion Trail II (Traseiro)',
+                history: [
+                  { date: monthsAgo(3), km: 14500, cost: 690, note: 'Pneu traseiro novo' },
+                ],
+              },
+            },
+          });
+        } else {
+          setMaintenanceData({ currentOdometerKm: 0, items: {} });
+        }
+      } catch {
+        // fallback silencioso
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, presentationMode]);
+
+  const updateFuelPrefs = async (next: FuelPreferences) => {
+    const uid = currentUser?.id ?? DEMO_CURRENT_USER_ID;
+    setFuelPrefs(next);
+    await AsyncStorage.setItem(`${FUEL_PREFS_STORAGE_PREFIX}${uid}`, JSON.stringify(next));
+
+    setRiders((prev) =>
+      prev.map((r) => (r.id === uid ? { ...r, fuel_prefs: next } : r))
+    );
+
+    if (!presentationMode && isSupabaseConfigured && sessionUserId) {
+      try {
+        await supabase
+          .from('profiles')
+          .update({ fuel_prefs: next })
+          .eq('id', sessionUserId);
+      } catch {
+        // Se a coluna JSONB ainda não foi aplicada no banco, mantém salvo localmente
+      }
+    }
+  };
+
+  const updateMaintenanceData = async (next: BikeMaintenanceData) => {
+    const uid = currentUser?.id ?? DEMO_CURRENT_USER_ID;
+    const stamped: BikeMaintenanceData = {
+      ...next,
+      updatedAt: new Date().toISOString(),
+    };
+    setMaintenanceData(stamped);
+    await AsyncStorage.setItem(`${MAINTENANCE_STORAGE_PREFIX}${uid}`, JSON.stringify(stamped));
+
+    setRiders((prev) =>
+      prev.map((r) => (r.id === uid ? { ...r, maintenance_data: stamped } : r))
+    );
+
+    if (!presentationMode && isSupabaseConfigured && sessionUserId) {
+      try {
+        await supabase
+          .from('profiles')
+          .update({ maintenance_data: stamped })
+          .eq('id', sessionUserId);
+      } catch {
+        // Se a coluna JSONB ainda não foi aplicada no banco, mantém salvo localmente
+      }
+    }
+  };
+
   const isAuthenticated = presentationMode || Boolean(sessionUserId);
-  const isLeader = currentUser?.role === 'leader' || currentUser?.role === 'admin';
+  const isLeader =
+    currentUser?.role === 'leader' ||
+    currentUser?.role === 'admin' ||
+    currentUser?.id === METRICS_ADMIN_USER_ID;
   const isMetricsAdmin = Boolean(
     currentUser &&
       (currentUser.id === METRICS_ADMIN_USER_ID ||
@@ -627,6 +811,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     })();
   }, [presentationMode, sessionUserId, trips]);
+
+  // Agenda notificações de manutenção (15 dias, 3 dias e no dia do vencimento às 10h) + alerta diário de vencidas
+  useEffect(() => {
+    if (presentationMode || !sessionUserId || !currentUser) return;
+    const spec = getBikeManualSpec(
+      currentUser.bike_brand,
+      currentUser.bike_model,
+      currentUser.bike_cc,
+      currentUser.bike_year
+    );
+    syncMaintenanceReminders(maintenanceData, spec);
+
+    const overdue = getOverdueMaintenanceAlerts(maintenanceData, spec);
+    if (overdue.length === 0) return;
+
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const alertKey = `${MAINTENANCE_ALERT_STORAGE_PREFIX}${sessionUserId}:${todayKey}`;
+    (async () => {
+      try {
+        const already = await AsyncStorage.getItem(alertKey);
+        if (already) return;
+        const preview =
+          overdue.length === 1
+            ? `${overdue[0]} passou do prazo.`
+            : `${overdue[0]} e mais ${overdue.length - 1} ${
+                overdue.length - 1 === 1 ? 'item passaram' : 'itens passaram'
+              } do prazo.`;
+        await triggerTripNotification(
+          'Riders Free • Manutenção Pendente',
+          `${preview} Confira na aba Manutenção!`
+        );
+        await AsyncStorage.setItem(alertKey, '1');
+      } catch {
+        // ignora erro de storage
+      }
+    })();
+  }, [
+    presentationMode,
+    sessionUserId,
+    currentUser?.bike_brand,
+    currentUser?.bike_model,
+    currentUser?.bike_cc,
+    currentUser?.bike_year,
+    maintenanceData,
+  ]);
 
   // Detecta quando alguém ultrapassa o usuário logado no ranking de quilometragem
   useEffect(() => {
@@ -1186,7 +1415,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateContactInfo = async (
     phone: string,
-    bike?: { brand?: string; model?: string; cc?: number | null }
+    bike?: { brand?: string; model?: string; cc?: number | null; year?: number | null; riderType?: RiderType }
   ) => {
     const cleanPhone = phone.trim();
     if (!cleanPhone) return;
@@ -1198,9 +1427,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? {
                 ...r,
                 phone: cleanPhone,
+                rider_type: bike?.riderType ?? r.rider_type ?? 'piloto',
                 bike_brand: bike?.brand ?? r.bike_brand,
                 bike_model: bike?.model ?? r.bike_model,
                 bike_cc: bike?.cc !== undefined ? bike.cc : r.bike_cc,
+                bike_year: bike?.year !== undefined ? bike.year : r.bike_year,
               }
             : r
         )
@@ -1209,9 +1440,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     const payload: Record<string, string | number | null> = { phone: cleanPhone };
+    if (bike?.riderType) payload.rider_type = bike.riderType;
     if (bike?.brand) payload.bike_brand = bike.brand.trim();
     if (bike?.model) payload.bike_model = bike.model.trim();
     if (bike?.cc !== undefined) payload.bike_cc = bike.cc;
+    if (bike?.year !== undefined) payload.bike_year = bike.year;
 
     const { error } = await supabase
       .from('profiles')
@@ -1385,6 +1618,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSelectedRiderFilter,
         notificationPrefs,
         updateNotificationPrefs,
+        fuelPrefs,
+        updateFuelPrefs,
+        maintenanceData,
+        updateMaintenanceData,
         sendTestNotification,
         addTrip,
         updateTrip,

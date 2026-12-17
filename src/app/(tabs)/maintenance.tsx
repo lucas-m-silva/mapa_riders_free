@@ -1,0 +1,1821 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import {
+  AlertTriangle,
+  Bike,
+  BookOpen,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Droplets,
+  Fuel,
+  Gauge,
+  History,
+  Info,
+  Pencil,
+  RotateCcw,
+  Save,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react-native';
+import { DatePickerField, formatBrDate } from '../../components/DateTimePickerField';
+import { MaintenanceChartsPanel } from '../../components/MaintenanceChartsPanel';
+import { useApp } from '../../contexts/AppContext';
+import {
+  getBikeManualSpec,
+  MaintenanceItemSpec,
+} from '../../data/motorcycleMaintenanceDb';
+import {
+  formatCurrencyBr,
+  MaintenanceHistoryEntry,
+  MaintenanceItemRecord,
+} from '../../types/models';
+import { resolveFuelPreferences } from '../../utils/fuelCost';
+
+type ItemUrgency = 'overdue' | 'soon' | 'ok' | 'untracked';
+type FilterTab = 'all' | 'urgent' | 'ok' | 'untracked';
+type CategoryFilter = 'all' | MaintenanceItemSpec['category'];
+
+interface ComputedMaintenanceItem {
+  spec: MaintenanceItemSpec;
+  record: MaintenanceItemRecord;
+  effectiveIntervalKm: number;
+  effectiveIntervalMonths: number;
+  isCustomKm: boolean;
+  isCustomMonths: boolean;
+  urgency: ItemUrgency;
+  sortScore: number; // menor = mais urgente
+  progressRatio: number; // 0..1+
+  nextDueKm: number | null;
+  remainingKm: number | null;
+  nextDueDateStr: string | null;
+  remainingDays: number | null;
+  statusHeadline: string;
+  statusSubline: string;
+}
+
+const CATEGORY_LABELS: Record<CategoryFilter, string> = {
+  all: 'Todas',
+  motor: 'Motor',
+  transmissao: 'Transmissão',
+  freios: 'Freios',
+  ciclistica: 'Ciclística',
+  eletrica: 'Elétrica',
+};
+
+function todayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function parseIsoDate(iso?: string | null): Date | null {
+  if (!iso) return null;
+  const parts = iso.split('-').map((n) => Number(n));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
+}
+
+function addMonthsToDate(date: Date, months: number): Date {
+  const d = new Date(date.getTime());
+  d.setMonth(d.getMonth() + months);
+  return d;
+}
+
+function toIsoString(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function computeItemStatus(
+  spec: MaintenanceItemSpec,
+  record: MaintenanceItemRecord | undefined,
+  currentOdometerKm: number
+): ComputedMaintenanceItem {
+  const rec: MaintenanceItemRecord = record ?? {};
+  const isCustomKm =
+    rec.customIntervalKm !== undefined &&
+    rec.customIntervalKm !== null &&
+    rec.customIntervalKm !== spec.defaultIntervalKm;
+  const isCustomMonths =
+    rec.customIntervalMonths !== undefined &&
+    rec.customIntervalMonths !== null &&
+    rec.customIntervalMonths !== spec.defaultIntervalMonths;
+
+  const effectiveIntervalKm =
+    rec.customIntervalKm !== undefined && rec.customIntervalKm !== null
+      ? Math.max(0, Number(rec.customIntervalKm))
+      : spec.defaultIntervalKm;
+  const effectiveIntervalMonths =
+    rec.customIntervalMonths !== undefined && rec.customIntervalMonths !== null
+      ? Math.max(0, Number(rec.customIntervalMonths))
+      : spec.defaultIntervalMonths;
+
+  const hasKmRecord =
+    rec.lastDoneKm !== undefined &&
+    rec.lastDoneKm !== null &&
+    Number.isFinite(rec.lastDoneKm);
+  const lastDate = parseIsoDate(rec.lastDoneDate);
+
+  const trackByKm = effectiveIntervalKm > 0 && hasKmRecord;
+  const trackByTime = effectiveIntervalMonths > 0 && lastDate !== null;
+
+  if (!trackByKm && !trackByTime) {
+    return {
+      spec,
+      record: rec,
+      effectiveIntervalKm,
+      effectiveIntervalMonths,
+      isCustomKm,
+      isCustomMonths,
+      urgency: 'untracked',
+      sortScore: 999999,
+      progressRatio: 0,
+      nextDueKm: null,
+      remainingKm: null,
+      nextDueDateStr: null,
+      remainingDays: null,
+      statusHeadline: 'Sem registro ainda',
+      statusSubline: 'Registre a última troca para acompanhar os alertas automáticos.',
+    };
+  }
+
+  let nextDueKm: number | null = null;
+  let remainingKm: number | null = null;
+  let kmRatio = 0;
+
+  if (trackByKm && rec.lastDoneKm !== null && rec.lastDoneKm !== undefined) {
+    nextDueKm = rec.lastDoneKm + effectiveIntervalKm;
+    remainingKm = nextDueKm - currentOdometerKm;
+    const elapsedKm = currentOdometerKm - rec.lastDoneKm;
+    kmRatio = effectiveIntervalKm > 0 ? elapsedKm / effectiveIntervalKm : 0;
+  }
+
+  let nextDueDateStr: string | null = null;
+  let remainingDays: number | null = null;
+  let timeRatio = 0;
+
+  if (trackByTime && lastDate) {
+    const dueDate = addMonthsToDate(lastDate, effectiveIntervalMonths);
+    nextDueDateStr = toIsoString(dueDate);
+    const now = new Date();
+    const msPerDay = 1000 * 60 * 60 * 24;
+    remainingDays = Math.ceil((dueDate.getTime() - now.getTime()) / msPerDay);
+    const totalDays = Math.max(
+      1,
+      Math.round((dueDate.getTime() - lastDate.getTime()) / msPerDay)
+    );
+    const elapsedDays = totalDays - remainingDays;
+    timeRatio = elapsedDays / totalDays;
+  }
+
+  const kmOverdue = remainingKm !== null && remainingKm <= 0;
+  const timeOverdue = remainingDays !== null && remainingDays <= 0;
+  const kmSoon =
+    !kmOverdue &&
+    remainingKm !== null &&
+    (kmRatio >= 0.8 || remainingKm <= Math.min(500, effectiveIntervalKm * 0.2));
+  const timeSoon =
+    !timeOverdue &&
+    remainingDays !== null &&
+    (remainingDays <= 30 || timeRatio >= 0.85);
+
+  let urgency: ItemUrgency = 'ok';
+  if (kmOverdue || timeOverdue) urgency = 'overdue';
+  else if (kmSoon || timeSoon) urgency = 'soon';
+
+  const progressRatio = Math.max(0, Math.max(kmRatio, timeRatio));
+
+  // Score menor = mais urgente (topo da lista)
+  let sortScore = 0;
+  if (urgency === 'overdue') {
+    sortScore = -10000 - Math.round(progressRatio * 1000);
+  } else if (urgency === 'soon') {
+    sortScore = -1000 - Math.round(progressRatio * 500);
+  } else {
+    sortScore = 1000 - Math.round(progressRatio * 500);
+  }
+
+  // Mensagem clara do motivo principal (KM ou Tempo)
+  let statusHeadline = '';
+  if (urgency === 'overdue') {
+    if (kmOverdue && timeOverdue) {
+      statusHeadline = `Passou ${Math.abs(remainingKm!).toLocaleString('pt-BR')} km e ${Math.abs(remainingDays!)} dias`;
+    } else if (kmOverdue) {
+      statusHeadline = `Passou ${Math.abs(remainingKm!).toLocaleString('pt-BR')} km da troca`;
+    } else {
+      statusHeadline = `Venceu há ${Math.abs(remainingDays!)} ${Math.abs(remainingDays!) === 1 ? 'dia' : 'dias'}`;
+    }
+  } else if (urgency === 'soon') {
+    if (kmSoon && remainingKm !== null && (!timeSoon || kmRatio >= timeRatio)) {
+      statusHeadline = `Quase na hora • faltam ${remainingKm.toLocaleString('pt-BR')} km`;
+    } else if (remainingDays !== null) {
+      statusHeadline = `Quase na hora • faltam ${remainingDays} ${remainingDays === 1 ? 'dia' : 'dias'}`;
+    } else {
+      statusHeadline = 'Quase na hora da troca';
+    }
+  } else {
+    if (remainingKm !== null && remainingDays !== null) {
+      statusHeadline = `Em dia • faltam ${remainingKm.toLocaleString('pt-BR')} km`;
+    } else if (remainingKm !== null) {
+      statusHeadline = `Em dia • faltam ${remainingKm.toLocaleString('pt-BR')} km`;
+    } else if (remainingDays !== null) {
+      statusHeadline = `Em dia • faltam ${remainingDays} dias`;
+    } else {
+      statusHeadline = 'Em dia';
+    }
+  }
+
+  const subParts: string[] = [];
+  if (nextDueKm !== null) {
+    subParts.push(`Próxima: ${nextDueKm.toLocaleString('pt-BR')} km`);
+  }
+  if (nextDueDateStr) {
+    subParts.push(`Data limite: ${formatBrDate(nextDueDateStr)}`);
+  }
+
+  return {
+    spec,
+    record: rec,
+    effectiveIntervalKm,
+    effectiveIntervalMonths,
+    isCustomKm,
+    isCustomMonths,
+    urgency,
+    sortScore,
+    progressRatio,
+    nextDueKm,
+    remainingKm,
+    nextDueDateStr,
+    remainingDays,
+    statusHeadline,
+    statusSubline: subParts.join(' • '),
+  };
+}
+
+export default function MaintenanceScreen() {
+  const {
+    colors,
+    currentUser,
+    fuelPrefs,
+    maintenanceData,
+    updateMaintenanceData,
+  } = useApp();
+
+  const bikeSpec = useMemo(
+    () =>
+      getBikeManualSpec(
+        currentUser?.bike_brand,
+        currentUser?.bike_model,
+        currentUser?.bike_cc,
+        currentUser?.bike_year
+      ),
+    [
+      currentUser?.bike_brand,
+      currentUser?.bike_model,
+      currentUser?.bike_cc,
+      currentUser?.bike_year,
+    ]
+  );
+
+  const resolvedFuel = useMemo(
+    () => resolveFuelPreferences(currentUser, fuelPrefs),
+    [currentUser, fuelPrefs]
+  );
+
+  const [odometerInput, setOdometerInput] = useState(
+    String(maintenanceData.currentOdometerKm || '')
+  );
+  const [specsExpanded, setSpecsExpanded] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<FilterTab>('all');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
+
+  // Modal de edição/registro do item
+  const [editingSpec, setEditingSpec] = useState<MaintenanceItemSpec | null>(null);
+  const [modalMode, setModalMode] = useState<'edit' | 'log_now'>('edit');
+  const [lastKmInput, setLastKmInput] = useState('');
+  const [lastDateInput, setLastDateInput] = useState(todayIso());
+  const [intervalKmInput, setIntervalKmInput] = useState('');
+  const [intervalMonthsInput, setIntervalMonthsInput] = useState('');
+  const [costInput, setCostInput] = useState('');
+  const [noteInput, setNoteInput] = useState('');
+
+  useEffect(() => {
+    setOdometerInput(
+      maintenanceData.currentOdometerKm > 0
+        ? String(maintenanceData.currentOdometerKm)
+        : ''
+    );
+  }, [maintenanceData.currentOdometerKm]);
+
+  // Odômetro ao vivo (reorganiza a lista enquanto o usuário digita!)
+  const liveOdometerKm = useMemo(() => {
+    const cleaned = odometerInput.replace(/[^\d]/g, '');
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) && parsed >= 0
+      ? parsed
+      : maintenanceData.currentOdometerKm;
+  }, [odometerInput, maintenanceData.currentOdometerKm]);
+
+  const commitOdometer = async (nextKm: number) => {
+    const safeKm = Math.max(0, Math.round(nextKm));
+    setOdometerInput(safeKm > 0 ? String(safeKm) : '');
+    if (safeKm !== maintenanceData.currentOdometerKm) {
+      await updateMaintenanceData({
+        ...maintenanceData,
+        currentOdometerKm: safeKm,
+      });
+    }
+  };
+
+  const computedItems = useMemo(() => {
+    return bikeSpec.items
+      .map((spec) =>
+        computeItemStatus(spec, maintenanceData.items[spec.key], liveOdometerKm)
+      )
+      .sort((a, b) => a.sortScore - b.sortScore);
+  }, [bikeSpec.items, maintenanceData.items, liveOdometerKm]);
+
+  const counts = useMemo(() => {
+    let overdue = 0;
+    let soon = 0;
+    let ok = 0;
+    let untracked = 0;
+    computedItems.forEach((it) => {
+      if (it.urgency === 'overdue') overdue += 1;
+      else if (it.urgency === 'soon') soon += 1;
+      else if (it.urgency === 'ok') ok += 1;
+      else untracked += 1;
+    });
+    return { overdue, soon, ok, untracked };
+  }, [computedItems]);
+
+  const filteredItems = useMemo(() => {
+    return computedItems.filter((it) => {
+      if (categoryFilter !== 'all' && it.spec.category !== categoryFilter) {
+        return false;
+      }
+      if (statusFilter === 'urgent') {
+        return it.urgency === 'overdue' || it.urgency === 'soon';
+      }
+      if (statusFilter === 'ok') return it.urgency === 'ok';
+      if (statusFilter === 'untracked') return it.urgency === 'untracked';
+      return true;
+    });
+  }, [computedItems, statusFilter, categoryFilter]);
+
+  const openItemModal = (
+    item: ComputedMaintenanceItem,
+    mode: 'edit' | 'log_now'
+  ) => {
+    setEditingSpec(item.spec);
+    setModalMode(mode);
+
+    if (mode === 'log_now') {
+      setLastKmInput(liveOdometerKm > 0 ? String(liveOdometerKm) : '');
+      setLastDateInput(todayIso());
+      setCostInput('');
+      setNoteInput('');
+    } else {
+      setLastKmInput(
+        item.record.lastDoneKm !== undefined && item.record.lastDoneKm !== null
+          ? String(item.record.lastDoneKm)
+          : liveOdometerKm > 0
+          ? String(liveOdometerKm)
+          : ''
+      );
+      setLastDateInput(item.record.lastDoneDate || todayIso());
+      setCostInput('');
+      setNoteInput(item.record.notes || '');
+    }
+
+    setIntervalKmInput(
+      item.effectiveIntervalKm > 0 ? String(item.effectiveIntervalKm) : ''
+    );
+    setIntervalMonthsInput(
+      item.effectiveIntervalMonths > 0 ? String(item.effectiveIntervalMonths) : ''
+    );
+  };
+
+  const handleSaveModal = async () => {
+    if (!editingSpec) return;
+    const prevRec = maintenanceData.items[editingSpec.key] ?? {};
+
+    const parsedLastKm = lastKmInput.trim()
+      ? Number(lastKmInput.replace(/[^\d]/g, ''))
+      : null;
+    const parsedIntKm = intervalKmInput.trim()
+      ? Number(intervalKmInput.replace(/[^\d]/g, ''))
+      : 0;
+    const parsedIntMonths = intervalMonthsInput.trim()
+      ? Number(intervalMonthsInput.replace(/[^\d]/g, ''))
+      : 0;
+    const parsedCost = costInput.trim()
+      ? Number(costInput.replace(',', '.').replace(/[^\d.]/g, ''))
+      : null;
+
+    if (parsedLastKm !== null && !Number.isFinite(parsedLastKm)) {
+      const msg = 'Informe uma quilometragem válida.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Atenção', msg);
+      return;
+    }
+
+    const nextHistory: MaintenanceHistoryEntry[] = [...(prevRec.history ?? [])];
+    if (
+      modalMode === 'log_now' &&
+      (parsedLastKm !== null || (parsedCost && parsedCost > 0)) &&
+      lastDateInput.trim()
+    ) {
+      nextHistory.unshift({
+        date: lastDateInput.trim(),
+        km: parsedLastKm ?? liveOdometerKm,
+        cost: parsedCost && parsedCost > 0 ? parsedCost : null,
+        note: noteInput.trim() || undefined,
+      });
+    } else if (
+      modalMode === 'edit' &&
+      parsedCost &&
+      parsedCost > 0
+    ) {
+      nextHistory.unshift({
+        date: lastDateInput.trim() || todayIso(),
+        km: parsedLastKm ?? liveOdometerKm,
+        cost: parsedCost,
+        note: noteInput.trim() || undefined,
+      });
+    }
+
+    const customIntervalKm =
+      parsedIntKm === editingSpec.defaultIntervalKm ? null : parsedIntKm;
+    const customIntervalMonths =
+      parsedIntMonths === editingSpec.defaultIntervalMonths
+        ? null
+        : parsedIntMonths;
+
+    const updatedRec: MaintenanceItemRecord = {
+      ...prevRec,
+      lastDoneKm: parsedLastKm,
+      lastDoneDate: lastDateInput.trim() || null,
+      customIntervalKm,
+      customIntervalMonths,
+      notes: noteInput.trim() || prevRec.notes,
+      history: nextHistory.slice(0, 20),
+    };
+
+    // Se a troca registrada tem KM maior que o odômetro atual, atualiza o odômetro também
+    const nextOdometer =
+      parsedLastKm !== null && parsedLastKm > liveOdometerKm
+        ? parsedLastKm
+        : liveOdometerKm;
+
+    await updateMaintenanceData({
+      ...maintenanceData,
+      currentOdometerKm: nextOdometer,
+      items: {
+        ...maintenanceData.items,
+        [editingSpec.key]: updatedRec,
+      },
+    });
+
+    setEditingSpec(null);
+  };
+
+  // Reset individual de apenas 1 campo (KM ou Tempo) do item em edição!
+  const handleResetIntervalKm = () => {
+    if (!editingSpec) return;
+    setIntervalKmInput(
+      editingSpec.defaultIntervalKm > 0
+        ? String(editingSpec.defaultIntervalKm)
+        : ''
+    );
+  };
+
+  const handleResetIntervalMonths = () => {
+    if (!editingSpec) return;
+    setIntervalMonthsInput(
+      editingSpec.defaultIntervalMonths > 0
+        ? String(editingSpec.defaultIntervalMonths)
+        : ''
+    );
+  };
+
+  const handleDeleteHistoryEntry = async (index: number) => {
+    if (!editingSpec) return;
+    const prevRec = maintenanceData.items[editingSpec.key];
+    if (!prevRec?.history) return;
+    const updatedHistory = prevRec.history.filter((_, idx) => idx !== index);
+    await updateMaintenanceData({
+      ...maintenanceData,
+      items: {
+        ...maintenanceData.items,
+        [editingSpec.key]: {
+          ...prevRec,
+          history: updatedHistory,
+        },
+      },
+    });
+  };
+
+  const editingRecord = editingSpec
+    ? maintenanceData.items[editingSpec.key]
+    : undefined;
+
+  const isKmFieldDifferent =
+    editingSpec !== null &&
+    Number(intervalKmInput.replace(/[^\d]/g, '') || 0) !==
+      editingSpec.defaultIntervalKm;
+  const isMonthsFieldDifferent =
+    editingSpec !== null &&
+    Number(intervalMonthsInput.replace(/[^\d]/g, '') || 0) !==
+      editingSpec.defaultIntervalMonths;
+
+  const urgencyPalette = (u: ItemUrgency) => {
+    if (u === 'overdue') {
+      return {
+        border: '#EF4444',
+        badgeBg: 'rgba(239, 68, 68, 0.16)',
+        text: '#EF4444',
+        bar: '#EF4444',
+        label: 'Atrasado',
+      };
+    }
+    if (u === 'soon') {
+      return {
+        border: colors.warning,
+        badgeBg: 'rgba(245, 158, 11, 0.18)',
+        text: colors.warning,
+        bar: colors.warning,
+        label: 'Quase na hora',
+      };
+    }
+    if (u === 'ok') {
+      return {
+        border: colors.border,
+        badgeBg: colors.accentSoft,
+        text: colors.accent,
+        bar: colors.accent,
+        label: 'Em dia',
+      };
+    }
+    return {
+      border: colors.border,
+      badgeBg: colors.inputBg,
+      text: colors.textSubtle,
+      bar: colors.border,
+      label: 'Sem registro',
+    };
+  };
+
+  const estimatedRangeGas =
+    bikeSpec.tankLiters > 0 && resolvedFuel.gasolineKmPerL > 0
+      ? Math.round(bikeSpec.tankLiters * resolvedFuel.gasolineKmPerL)
+      : 0;
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.bg }]}>
+      <ScrollView contentContainerStyle={styles.content}>
+        {/* Cabeçalho da Moto + Ficha do Manual */}
+        <View
+          style={[
+            styles.bikeHeaderCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.bikeHeaderTop}>
+            <View
+              style={[
+                styles.bikeIconWrap,
+                { backgroundColor: colors.accentSoft },
+              ]}
+            >
+              <Bike size={22} color={colors.accent} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <Text style={[styles.bikeTitle, { color: colors.text }]}>
+                  {currentUser?.bike_brand && currentUser?.bike_model
+                    ? `${currentUser.bike_brand} ${currentUser.bike_model}${
+                        currentUser.bike_year ? ` (${currentUser.bike_year})` : ''
+                      }`
+                    : 'Cadastre sua moto em Ajustes'}
+                </Text>
+                <View
+                  style={[
+                    styles.sourceBadge,
+                    {
+                      backgroundColor:
+                        bikeSpec.source === 'manual'
+                          ? colors.accentSoft
+                          : 'rgba(245, 158, 11, 0.16)',
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 10,
+                      fontWeight: '800',
+                      color:
+                        bikeSpec.source === 'manual'
+                          ? colors.accent
+                          : colors.warning,
+                    }}
+                  >
+                    {bikeSpec.source === 'manual'
+                      ? 'Manual Oficial'
+                      : 'Estimado'}
+                  </Text>
+                </View>
+              </View>
+              <Text style={[styles.bikeSub, { color: colors.textSubtle }]}>
+                {bikeSpec.coolingType === 'electric'
+                  ? 'Motocicleta Elétrica'
+                  : `${bikeSpec.cc}cc • ${
+                      bikeSpec.isFlex ? 'Flex (Gasolina/Etanol)' : 'Gasolina'
+                    } • ${
+                      bikeSpec.coolingType === 'liquid'
+                        ? 'Refrig. Líquida'
+                        : 'Refrig. a Ar'
+                    }`}
+              </Text>
+            </View>
+          </View>
+
+          <Pressable
+            onPress={() => setSpecsExpanded((v) => !v)}
+            style={[
+              styles.specsToggleBtn,
+              { backgroundColor: colors.inputBg, borderColor: colors.border },
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <BookOpen size={15} color={colors.accent} />
+              <Text style={[styles.specsToggleText, { color: colors.text }]}>
+                Ficha Técnica & Consumo do Manual
+              </Text>
+            </View>
+            {specsExpanded ? (
+              <ChevronUp size={16} color={colors.textSubtle} />
+            ) : (
+              <ChevronDown size={16} color={colors.textSubtle} />
+            )}
+          </Pressable>
+
+          {specsExpanded && (
+            <View
+              style={[
+                styles.specsBody,
+                { borderTopColor: colors.border },
+              ]}
+            >
+              {bikeSpec.coolingType !== 'electric' && (
+                <>
+                  <View style={styles.specLine}>
+                    <Droplets size={14} color={colors.accent} />
+                    <Text style={[styles.specText, { color: colors.textMuted }]}>
+                      <Text style={{ fontWeight: '700', color: colors.text }}>
+                        Óleo:{' '}
+                      </Text>
+                      {bikeSpec.oilSpec} ({bikeSpec.oilCapacity})
+                    </Text>
+                  </View>
+                  <View style={styles.specLine}>
+                    <Wrench size={14} color={colors.accent} />
+                    <Text style={[styles.specText, { color: colors.textMuted }]}>
+                      <Text style={{ fontWeight: '700', color: colors.text }}>
+                        Vela:{' '}
+                      </Text>
+                      {bikeSpec.sparkPlugCode}
+                    </Text>
+                  </View>
+                </>
+              )}
+              <View style={styles.specLine}>
+                <Gauge size={14} color={colors.accent} />
+                <Text style={[styles.specText, { color: colors.textMuted }]}>
+                  <Text style={{ fontWeight: '700', color: colors.text }}>
+                    Calibragem:{' '}
+                  </Text>
+                  {bikeSpec.tirePressure}
+                </Text>
+              </View>
+              {bikeSpec.coolingType !== 'electric' && (
+                <View style={styles.specLine}>
+                  <Fuel size={14} color={colors.accent} />
+                  <Text style={[styles.specText, { color: colors.textMuted }]}>
+                    <Text style={{ fontWeight: '700', color: colors.text }}>
+                      Consumo:{' '}
+                    </Text>
+                    {resolvedFuel.gasolineKmPerL} km/L (Gasolina)
+                    {resolvedFuel.isFlex && resolvedFuel.ethanolKmPerL
+                      ? ` • ${resolvedFuel.ethanolKmPerL} km/L (Etanol)`
+                      : ''}
+                    {bikeSpec.tankLiters > 0
+                      ? ` • Tanque ${bikeSpec.tankLiters}L (~${estimatedRangeGas} km)`
+                      : ''}
+                  </Text>
+                </View>
+              )}
+              <View
+                style={[
+                  styles.manualNoteBox,
+                  { backgroundColor: colors.inputBg, borderColor: colors.border },
+                ]}
+              >
+                <Info size={13} color={colors.textSubtle} />
+                <Text style={[styles.manualNoteText, { color: colors.textSubtle }]}>
+                  {bikeSpec.manualNote}
+                </Text>
+              </View>
+            </View>
+          )}
+        </View>
+
+        {/* Painel de Quilometragem Atual (Odômetro) */}
+        <View
+          style={[
+            styles.odometerCard,
+            { backgroundColor: colors.card, borderColor: colors.accent },
+          ]}
+        >
+          <View style={styles.odometerHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Gauge size={18} color={colors.accent} />
+              <Text style={[styles.odometerTitle, { color: colors.text }]}>
+                Quilometragem Atual da Moto
+              </Text>
+            </View>
+            <Text style={[styles.odometerHint, { color: colors.textSubtle }]}>
+              Reordena alertas ao vivo
+            </Text>
+          </View>
+
+          <View style={styles.odometerInputRow}>
+            <View
+              style={[
+                styles.odometerInputBox,
+                { backgroundColor: colors.inputBg, borderColor: colors.border },
+              ]}
+            >
+              <TextInput
+                style={[styles.odometerTextInput, { color: colors.text }]}
+                placeholder="Ex: 18500"
+                placeholderTextColor={colors.textSubtle}
+                keyboardType="numeric"
+                value={odometerInput}
+                onChangeText={(txt) =>
+                  setOdometerInput(txt.replace(/[^\d]/g, ''))
+                }
+                onBlur={() => commitOdometer(liveOdometerKm)}
+              />
+              <Text style={[styles.odometerUnit, { color: colors.textSubtle }]}>
+                km
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => commitOdometer(liveOdometerKm)}
+              style={[
+                styles.odometerSaveBtn,
+                { backgroundColor: colors.accent },
+              ]}
+            >
+              <Save size={15} color="#fff" />
+              <Text style={styles.odometerSaveText}>Salvar</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Painel de Custos & Gráficos (Ativável/Desativável) */}
+        <MaintenanceChartsPanel
+          maintenanceData={maintenanceData}
+          specs={bikeSpec.items}
+        />
+
+        {/* KPIs de Saúde */}
+        <View style={styles.kpiRow}>
+          <Pressable
+            onPress={() =>
+              setStatusFilter((p) => (p === 'urgent' ? 'all' : 'urgent'))
+            }
+            style={[
+              styles.kpiCard,
+              {
+                backgroundColor: colors.card,
+                borderColor:
+                  counts.overdue > 0 ? '#EF4444' : colors.border,
+              },
+            ]}
+          >
+            <AlertTriangle size={18} color="#EF4444" />
+            <Text style={[styles.kpiValue, { color: '#EF4444' }]}>
+              {counts.overdue}
+            </Text>
+            <Text style={[styles.kpiLabel, { color: colors.textSubtle }]}>
+              Atrasados
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() =>
+              setStatusFilter((p) => (p === 'urgent' ? 'all' : 'urgent'))
+            }
+            style={[
+              styles.kpiCard,
+              {
+                backgroundColor: colors.card,
+                borderColor:
+                  counts.soon > 0 ? colors.warning : colors.border,
+              },
+            ]}
+          >
+            <Clock size={18} color={colors.warning} />
+            <Text style={[styles.kpiValue, { color: colors.warning }]}>
+              {counts.soon}
+            </Text>
+            <Text style={[styles.kpiLabel, { color: colors.textSubtle }]}>
+              Quase na hora
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() =>
+              setStatusFilter((p) => (p === 'ok' ? 'all' : 'ok'))
+            }
+            style={[
+              styles.kpiCard,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <CheckCircle2 size={18} color={colors.accent} />
+            <Text style={[styles.kpiValue, { color: colors.accent }]}>
+              {counts.ok}
+            </Text>
+            <Text style={[styles.kpiLabel, { color: colors.textSubtle }]}>
+              Em dia
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Filtros de Status */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterStrip}
+        >
+          {(
+            [
+              { key: 'all', label: `Todos (${computedItems.length})` },
+              {
+                key: 'urgent',
+                label: `Urgentes (${counts.overdue + counts.soon})`,
+              },
+              { key: 'ok', label: `Em dia (${counts.ok})` },
+              { key: 'untracked', label: `Sem registro (${counts.untracked})` },
+            ] as { key: FilterTab; label: string }[]
+          ).map((tab) => {
+            const active = statusFilter === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
+                onPress={() => setStatusFilter(tab.key)}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: active ? colors.accent : colors.card,
+                    borderColor: active ? colors.accent : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    { color: active ? '#fff' : colors.textMuted },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {/* Filtro por Categoria */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[styles.filterStrip, { marginTop: 6 }]}
+        >
+          {(Object.keys(CATEGORY_LABELS) as CategoryFilter[]).map((cat) => {
+            const active = categoryFilter === cat;
+            return (
+              <Pressable
+                key={cat}
+                onPress={() => setCategoryFilter(cat)}
+                style={[
+                  styles.catPill,
+                  {
+                    backgroundColor: active ? colors.accentSoft : 'transparent',
+                    borderColor: active ? colors.accent : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: '700',
+                    color: active ? colors.accent : colors.textSubtle,
+                  }}
+                >
+                  {CATEGORY_LABELS[cat]}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {/* Cards de Manutenção (Auto-ordenados por urgência) */}
+        <View style={{ gap: 10, marginTop: 12 }}>
+          {filteredItems.length === 0 ? (
+            <View
+              style={[
+                styles.emptyBox,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.emptyText, { color: colors.textSubtle }]}>
+                Nenhum item de manutenção encontrado neste filtro.
+              </Text>
+            </View>
+          ) : (
+            filteredItems.map((item) => {
+              const pal = urgencyPalette(item.urgency);
+              const clampedBar = Math.min(1, Math.max(0.04, item.progressRatio));
+              const intervalLabelParts: string[] = [];
+              if (item.effectiveIntervalKm > 0) {
+                intervalLabelParts.push(
+                  `${item.effectiveIntervalKm.toLocaleString('pt-BR')} km`
+                );
+              }
+              if (item.effectiveIntervalMonths > 0) {
+                intervalLabelParts.push(
+                  `${item.effectiveIntervalMonths} ${
+                    item.effectiveIntervalMonths === 1 ? 'mês' : 'meses'
+                  }`
+                );
+              }
+
+              return (
+                <View
+                  key={item.spec.key}
+                  style={[
+                    styles.itemCard,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: pal.border,
+                      borderLeftWidth: 4,
+                    },
+                  ]}
+                >
+                  <View style={styles.itemHeader}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.itemTitle, { color: colors.text }]}>
+                        {item.spec.title}
+                      </Text>
+                      <Text
+                        style={[styles.itemIntervalMeta, { color: colors.textSubtle }]}
+                      >
+                        Intervalo:{' '}
+                        {intervalLabelParts.length > 0
+                          ? intervalLabelParts.join(' ou ')
+                          : 'Acompanhamento livre'}
+                        {item.isCustomKm || item.isCustomMonths
+                          ? ' • Personalizado'
+                          : item.spec.isEstimated
+                          ? ' • Referência'
+                          : ' • Manual'}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.urgencyBadge,
+                        { backgroundColor: pal.badgeBg },
+                      ]}
+                    >
+                      <Text style={[styles.urgencyText, { color: pal.text }]}>
+                        {pal.label}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text
+                    style={[styles.itemDesc, { color: colors.textMuted }]}
+                    numberOfLines={2}
+                  >
+                    {item.spec.description}
+                  </Text>
+
+                  {/* Barra de progresso */}
+                  {item.urgency !== 'untracked' && (
+                    <View style={{ marginTop: 8 }}>
+                      <View
+                        style={[
+                          styles.progressTrack,
+                          { backgroundColor: colors.inputBg },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.progressFill,
+                            {
+                              width: `${Math.round(clampedBar * 100)}%`,
+                              backgroundColor: pal.bar,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text
+                        style={[
+                          styles.statusHeadline,
+                          { color: pal.text, marginTop: 5 },
+                        ]}
+                      >
+                        {item.statusHeadline}
+                      </Text>
+                      {item.statusSubline ? (
+                        <Text
+                          style={[
+                            styles.statusSubline,
+                            { color: colors.textSubtle },
+                          ]}
+                        >
+                          {item.statusSubline}
+                        </Text>
+                      ) : null}
+                      {(item.record.lastDoneKm != null ||
+                        item.record.lastDoneDate) && (
+                        <Text
+                          style={[
+                            styles.lastDoneLine,
+                            { color: colors.textSubtle },
+                          ]}
+                        >
+                          Último registro:{' '}
+                          {item.record.lastDoneKm != null
+                            ? `${item.record.lastDoneKm.toLocaleString('pt-BR')} km`
+                            : '—'}
+                          {item.record.lastDoneDate
+                            ? ` em ${formatBrDate(item.record.lastDoneDate)}`
+                            : ''}
+                          {item.record.notes ? ` • ${item.record.notes}` : ''}
+                        </Text>
+                      )}
+                    </View>
+                  )}
+
+                  <View style={styles.itemActionsRow}>
+                    <Pressable
+                      onPress={() => openItemModal(item, 'log_now')}
+                      style={[
+                        styles.actionPrimaryBtn,
+                        { backgroundColor: colors.accent },
+                      ]}
+                    >
+                      <CheckCircle2 size={14} color="#fff" />
+                      <Text style={styles.actionPrimaryText}>
+                        {item.urgency === 'untracked'
+                          ? 'Registrar Última Troca'
+                          : 'Troquei Agora'}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => openItemModal(item, 'edit')}
+                      style={[
+                        styles.actionSecondaryBtn,
+                        {
+                          backgroundColor: colors.inputBg,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <Pencil size={14} color={colors.accent} />
+                      <Text
+                        style={[
+                          styles.actionSecondaryText,
+                          { color: colors.accent },
+                        ]}
+                      >
+                        Editar / Manual
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </View>
+      </ScrollView>
+
+      {/* Modal de Edição, Reset Individual e Histórico */}
+      <Modal
+        visible={editingSpec !== null}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="slide"
+        onRequestClose={() => setEditingSpec(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>
+                  {editingSpec?.title}
+                </Text>
+                <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                  {modalMode === 'log_now'
+                    ? 'Registrar nova manutenção realizada'
+                    : 'Editar último registro e intervalos deste item'}
+                </Text>
+              </View>
+              <Pressable onPress={() => setEditingSpec(null)} hitSlop={8}>
+                <X size={20} color={colors.textSubtle} />
+              </Pressable>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {/* Bloco: Última Troca */}
+              <Text style={[styles.fieldSectionTitle, { color: colors.accent }]}>
+                Registro da Troca / Serviço
+              </Text>
+
+              <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                Quilometragem em que foi feito (km)
+              </Text>
+              <View style={styles.inlineFieldRow}>
+                <TextInput
+                  style={[
+                    styles.modalInput,
+                    {
+                      flex: 1,
+                      backgroundColor: colors.inputBg,
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                  placeholder="Ex: 15000"
+                  placeholderTextColor={colors.textSubtle}
+                  keyboardType="numeric"
+                  value={lastKmInput}
+                  onChangeText={(t) => setLastKmInput(t.replace(/[^\d]/g, ''))}
+                />
+                {liveOdometerKm > 0 && (
+                  <Pressable
+                    onPress={() => setLastKmInput(String(liveOdometerKm))}
+                    style={[
+                      styles.smallHelperBtn,
+                      {
+                        backgroundColor: colors.accentSoft,
+                        borderColor: colors.accent,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: colors.accent,
+                      }}
+                    >
+                      Usar {liveOdometerKm.toLocaleString('pt-BR')}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+
+              <View style={{ marginBottom: 10 }}>
+                <DatePickerField
+                  label="Data em que foi feito"
+                  value={lastDateInput}
+                  onChange={setLastDateInput}
+                />
+              </View>
+
+              <View style={styles.twoCol}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                    Valor da peça / serviço (R$)
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: colors.inputBg,
+                        borderColor: colors.border,
+                        color: colors.text,
+                      },
+                    ]}
+                    placeholder="Ex: 250,00"
+                    placeholderTextColor={colors.textSubtle}
+                    keyboardType="decimal-pad"
+                    value={costInput}
+                    onChangeText={setCostInput}
+                  />
+                </View>
+                <View style={{ flex: 1.4 }}>
+                  <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                    Marca / Observação
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: colors.inputBg,
+                        borderColor: colors.border,
+                        color: colors.text,
+                      },
+                    ]}
+                    placeholder="Ex: Motul 5100, oficina..."
+                    placeholderTextColor={colors.textSubtle}
+                    value={noteInput}
+                    onChangeText={setNoteInput}
+                  />
+                </View>
+              </View>
+
+              {/* Bloco: Intervalos editáveis com Reset individual por campo */}
+              <View
+                style={[
+                  styles.divider,
+                  { backgroundColor: colors.border },
+                ]}
+              />
+              <Text style={[styles.fieldSectionTitle, { color: colors.accent }]}>
+                Intervalo de Troca (Reset individual por campo)
+              </Text>
+
+              {/* Campo Intervalo KM + Reset exclusivo deste campo */}
+              <View style={styles.intervalFieldWrap}>
+                <View style={styles.intervalLabelRow}>
+                  <Text style={[styles.fieldLabel, { color: colors.textMuted, marginBottom: 0 }]}>
+                    Trocar a cada (KM)
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                    Manual:{' '}
+                    {editingSpec && editingSpec.defaultIntervalKm > 0
+                      ? `${editingSpec.defaultIntervalKm.toLocaleString('pt-BR')} km`
+                      : 'Sem limite de KM'}
+                  </Text>
+                </View>
+                <View style={styles.inlineFieldRow}>
+                  <TextInput
+                    style={[
+                      styles.modalInput,
+                      {
+                        flex: 1,
+                        marginBottom: 0,
+                        backgroundColor: colors.inputBg,
+                        borderColor: isKmFieldDifferent
+                          ? colors.warning
+                          : colors.border,
+                        color: colors.text,
+                      },
+                    ]}
+                    placeholder="0 = desativado"
+                    placeholderTextColor={colors.textSubtle}
+                    keyboardType="numeric"
+                    value={intervalKmInput}
+                    onChangeText={(t) =>
+                      setIntervalKmInput(t.replace(/[^\d]/g, ''))
+                    }
+                  />
+                  <Pressable
+                    onPress={handleResetIntervalKm}
+                    disabled={!isKmFieldDifferent}
+                    style={[
+                      styles.resetFieldBtn,
+                      {
+                        backgroundColor: isKmFieldDifferent
+                          ? colors.accentSoft
+                          : colors.inputBg,
+                        borderColor: isKmFieldDifferent
+                          ? colors.accent
+                          : colors.border,
+                        opacity: isKmFieldDifferent ? 1 : 0.45,
+                      },
+                    ]}
+                  >
+                    <RotateCcw size={13} color={colors.accent} />
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: colors.accent,
+                      }}
+                    >
+                      Resetar KM
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              {/* Campo Intervalo Tempo (meses) + Reset exclusivo deste campo */}
+              <View style={styles.intervalFieldWrap}>
+                <View style={styles.intervalLabelRow}>
+                  <Text style={[styles.fieldLabel, { color: colors.textMuted, marginBottom: 0 }]}>
+                    Ou a cada (meses)
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                    Manual:{' '}
+                    {editingSpec && editingSpec.defaultIntervalMonths > 0
+                      ? `${editingSpec.defaultIntervalMonths} ${
+                          editingSpec.defaultIntervalMonths === 1
+                            ? 'mês'
+                            : 'meses'
+                        }`
+                      : 'Sem limite de tempo'}
+                  </Text>
+                </View>
+                <View style={styles.inlineFieldRow}>
+                  <TextInput
+                    style={[
+                      styles.modalInput,
+                      {
+                        flex: 1,
+                        marginBottom: 0,
+                        backgroundColor: colors.inputBg,
+                        borderColor: isMonthsFieldDifferent
+                          ? colors.warning
+                          : colors.border,
+                        color: colors.text,
+                      },
+                    ]}
+                    placeholder="0 = desativado"
+                    placeholderTextColor={colors.textSubtle}
+                    keyboardType="numeric"
+                    value={intervalMonthsInput}
+                    onChangeText={(t) =>
+                      setIntervalMonthsInput(t.replace(/[^\d]/g, ''))
+                    }
+                  />
+                  <Pressable
+                    onPress={handleResetIntervalMonths}
+                    disabled={!isMonthsFieldDifferent}
+                    style={[
+                      styles.resetFieldBtn,
+                      {
+                        backgroundColor: isMonthsFieldDifferent
+                          ? colors.accentSoft
+                          : colors.inputBg,
+                        borderColor: isMonthsFieldDifferent
+                          ? colors.accent
+                          : colors.border,
+                        opacity: isMonthsFieldDifferent ? 1 : 0.45,
+                      },
+                    ]}
+                  >
+                    <RotateCcw size={13} color={colors.accent} />
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: colors.accent,
+                      }}
+                    >
+                      Resetar Tempo
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={handleSaveModal}
+                style={[
+                  styles.modalSaveBtn,
+                  { backgroundColor: colors.accent },
+                ]}
+              >
+                <Save size={16} color="#fff" />
+                <Text style={styles.modalSaveText}>
+                  {modalMode === 'log_now'
+                    ? 'Confirmar Troca & Salvar'
+                    : 'Salvar Alterações'}
+                </Text>
+              </Pressable>
+
+              {/* Histórico deste item */}
+              {editingRecord?.history && editingRecord.history.length > 0 && (
+                <View style={{ marginTop: 14 }}>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      marginBottom: 8,
+                    }}
+                  >
+                    <History size={15} color={colors.textSubtle} />
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '800',
+                        color: colors.textMuted,
+                      }}
+                    >
+                      Histórico registrado ({editingRecord.history.length})
+                    </Text>
+                  </View>
+                  {editingRecord.history.map((entry, idx) => (
+                    <View
+                      key={`hist-${idx}`}
+                      style={[
+                        styles.historyRow,
+                        {
+                          backgroundColor: colors.inputBg,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}
+                        >
+                          <Calendar size={12} color={colors.accent} />
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: '700',
+                              color: colors.text,
+                            }}
+                          >
+                            {formatBrDate(entry.date)} •{' '}
+                            {entry.km.toLocaleString('pt-BR')} km
+                          </Text>
+                          {entry.cost && entry.cost > 0 ? (
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: '700',
+                                color: colors.accent,
+                              }}
+                            >
+                              {formatCurrencyBr(entry.cost)}
+                            </Text>
+                          ) : null}
+                        </View>
+                        {entry.note ? (
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              color: colors.textSubtle,
+                              marginTop: 2,
+                            }}
+                          >
+                            {entry.note}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Pressable
+                        onPress={() => handleDeleteHistoryEntry(idx)}
+                        hitSlop={8}
+                      >
+                        <Trash2 size={14} color={colors.danger} />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  content: { padding: 16, paddingBottom: 36 },
+  bikeHeaderCard: {
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  bikeHeaderTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  bikeIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bikeTitle: { fontSize: 15, fontWeight: '800' },
+  bikeSub: { fontSize: 12, marginTop: 2 },
+  sourceBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  specsToggleBtn: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  specsToggleText: { fontSize: 12, fontWeight: '700' },
+  specsBody: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    gap: 7,
+  },
+  specLine: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  specText: { fontSize: 12, flex: 1, lineHeight: 17 },
+  manualNoteBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 7,
+    padding: 9,
+    borderRadius: 9,
+    borderWidth: 1,
+    marginTop: 4,
+  },
+  manualNoteText: { fontSize: 11, flex: 1, lineHeight: 15 },
+  odometerCard: {
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1.5,
+    marginBottom: 12,
+  },
+  odometerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  odometerTitle: { fontSize: 14, fontWeight: '800' },
+  odometerHint: { fontSize: 11 },
+  odometerInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  odometerInputBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+  },
+  odometerTextInput: {
+    flex: 1,
+    fontSize: 18,
+    fontWeight: '800',
+    paddingVertical: 9,
+  },
+  odometerUnit: { fontSize: 14, fontWeight: '700' },
+  odometerSaveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 10,
+  },
+  odometerSaveText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  quickBumpRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 10,
+  },
+  bumpChip: {
+    flex: 1,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  bumpChipText: { fontSize: 11, fontWeight: '700' },
+  kpiRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 12,
+  },
+  kpiCard: {
+    flex: 1,
+    borderRadius: 14,
+    padding: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    gap: 3,
+  },
+  kpiValue: { fontSize: 18, fontWeight: '900' },
+  kpiLabel: { fontSize: 11, fontWeight: '600' },
+  filterStrip: { gap: 8, paddingRight: 8 },
+  filterPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  filterPillText: { fontSize: 12, fontWeight: '700' },
+  catPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  emptyBox: {
+    padding: 20,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  emptyText: { fontSize: 13 },
+  itemCard: {
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+  },
+  itemHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  itemTitle: { fontSize: 15, fontWeight: '800' },
+  itemIntervalMeta: { fontSize: 11, marginTop: 2, fontWeight: '600' },
+  urgencyBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  urgencyText: { fontSize: 11, fontWeight: '800' },
+  itemDesc: { fontSize: 12, marginTop: 6, lineHeight: 16 },
+  progressTrack: {
+    height: 7,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  statusHeadline: { fontSize: 12, fontWeight: '800' },
+  statusSubline: { fontSize: 11, marginTop: 2 },
+  lastDoneLine: { fontSize: 11, marginTop: 2 },
+  itemActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+  },
+  actionPrimaryBtn: {
+    flex: 1.2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 9,
+  },
+  actionPrimaryText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  actionSecondaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  actionSecondaryText: { fontSize: 12, fontWeight: '700' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  modalCard: {
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    maxHeight: '88%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 12,
+  },
+  modalTitle: { fontSize: 16, fontWeight: '800' },
+  fieldSectionTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    marginBottom: 8,
+  },
+  fieldLabel: { fontSize: 12, fontWeight: '700', marginBottom: 5 },
+  inlineFieldRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  modalInput: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 14,
+    marginBottom: 10,
+  },
+  smallHelperBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  twoCol: { flexDirection: 'row', gap: 10 },
+  divider: { height: 1, marginVertical: 12 },
+  intervalFieldWrap: { marginBottom: 10 },
+  intervalLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 5,
+  },
+  resetFieldBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  modalSaveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 11,
+    marginTop: 6,
+  },
+  modalSaveText: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 6,
+  },
+});

@@ -31,15 +31,18 @@ import {
 import { BikeSelector } from '../components/BikeSelector';
 import { useApp } from '../contexts/AppContext';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
+import { RiderType } from '../types/models';
 import { getDeviceId } from '../utils/deviceId';
 
 export default function LoginScreen() {
   const { isDeviceBlocked, colors, theme, toggleTheme } = useApp();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [riderType, setRiderType] = useState<RiderType | ''>('');
   const [bikeBrand, setBikeBrand] = useState('');
   const [bikeModel, setBikeModel] = useState('');
   const [bikeCc, setBikeCc] = useState<number | null>(null);
+  const [bikeYear, setBikeYear] = useState<number | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -119,6 +122,10 @@ export default function LoginScreen() {
         showFeedback('error', 'Informe seu nome completo e número de contato/WhatsApp.');
         return;
       }
+      if (!riderType) {
+        showFeedback('error', 'Selecione se você é Piloto ou Mochilinha (garupa).');
+        return;
+      }
       if (password.length < 6) {
         showFeedback('error', 'A senha deve ter pelo menos 6 caracteres.');
         return;
@@ -127,8 +134,8 @@ export default function LoginScreen() {
         showFeedback('error', 'As duas senhas não coincidem.');
         return;
       }
-      if (!bikeBrand || !bikeModel || !bikeCc) {
-        showFeedback('error', 'Selecione a marca, o modelo e a cilindrada da sua moto.');
+      if (riderType === 'piloto' && (!bikeBrand || !bikeModel || !bikeCc)) {
+        showFeedback('error', 'Selecione a marca, o modelo e o ano da sua moto.');
         return;
       }
     }
@@ -144,9 +151,11 @@ export default function LoginScreen() {
             data: {
               full_name: fullName.trim(),
               phone: phone.trim(),
-              bike_brand: bikeBrand,
-              bike_model: bikeModel,
-              bike_cc: String(bikeCc),
+              bike_brand: bikeBrand || null,
+              bike_model: bikeModel || null,
+              bike_cc: bikeCc ? String(bikeCc) : '',
+              bike_year: bikeYear ? String(bikeYear) : '',
+              rider_type: riderType || 'piloto',
               device_id: deviceId,
             },
           },
@@ -414,16 +423,58 @@ export default function LoginScreen() {
                 />
               </View>
 
-              <BikeSelector
-                brand={bikeBrand}
-                model={bikeModel}
-                cc={bikeCc}
-                onChange={(next) => {
-                  setBikeBrand(next.brand);
-                  setBikeModel(next.model);
-                  setBikeCc(next.cc);
-                }}
-              />
+              <View style={styles.riderTypeWrap}>
+                <Text style={[styles.riderTypeLabel, { color: colors.textMuted }]}>
+                  Você participa como: *
+                </Text>
+                <View style={styles.riderTypeRow}>
+                  {(
+                    [
+                      { key: 'piloto', label: 'Piloto' },
+                      { key: 'mochilinha', label: 'Mochilinha (Garupa)' },
+                    ] as { key: RiderType; label: string }[]
+                  ).map((opt) => {
+                    const active = riderType === opt.key;
+                    return (
+                      <Pressable
+                        key={opt.key}
+                        onPress={() => setRiderType(opt.key)}
+                        style={[
+                          styles.riderTypeBtn,
+                          {
+                            backgroundColor: active ? colors.accent : colors.inputBg,
+                            borderColor: active ? colors.accent : colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.riderTypeBtnText,
+                            { color: active ? '#FFFFFF' : colors.text },
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {riderType !== 'mochilinha' && (
+                <BikeSelector
+                  brand={bikeBrand}
+                  model={bikeModel}
+                  cc={bikeCc}
+                  year={bikeYear}
+                  onChange={(next) => {
+                    setBikeBrand(next.brand);
+                    setBikeModel(next.model);
+                    setBikeCc(next.cc);
+                    if (next.year !== undefined) setBikeYear(next.year);
+                  }}
+                />
+              )}
             </>
           )}
 
@@ -943,5 +994,28 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     marginBottom: 14,
+  },
+  riderTypeWrap: {
+    marginBottom: 12,
+  },
+  riderTypeLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  riderTypeRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  riderTypeBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  riderTypeBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

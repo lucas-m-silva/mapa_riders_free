@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ban, Bike, Camera, Check, Phone, Plus, Shield, ShieldCheck, Trash2, Unlock, X } from 'lucide-react-native';
+import { ArrowDown, ArrowUp, Ban, Bike, Camera, Check, Fuel, Phone, Plus, Shield, ShieldCheck, Trash2, Unlock, X } from 'lucide-react-native';
 import {
   DatePickerField,
   formatBrDate,
@@ -24,8 +24,9 @@ import {
   parseCostAmount,
   TripOptionalDetailsSection,
 } from '../../components/TripOptionalDetailsSection';
-import { useApp } from '../../contexts/AppContext';
+import { METRICS_ADMIN_USER_ID, useApp } from '../../contexts/AppContext';
 import {
+  formatCurrencyBr,
   formatRiderLabel,
   MAX_TRIP_PHOTOS,
   RiderProfile,
@@ -35,6 +36,7 @@ import {
   TripStyle,
   TripWaypoint,
 } from '../../types/models';
+import { estimateTripFuelCost } from '../../utils/fuelCost';
 import { calculateMultiStopRouteFromTeresina } from '../../utils/routing';
 
 export default function LeadersScreen() {
@@ -42,6 +44,7 @@ export default function LeadersScreen() {
     colors,
     isLeader,
     currentUser,
+    fuelPrefs,
     riders,
     trips,
     blockedDevices,
@@ -79,6 +82,7 @@ export default function LeadersScreen() {
   const [meetingPoint, setMeetingPoint] = useState('');
   const [tripStyle, setTripStyle] = useState<TripStyle>('bate_e_volta');
   const [distanceKm, setDistanceKm] = useState('');
+  const [calculatingKm, setCalculatingKm] = useState(false);
   const [status, setStatus] = useState<TripStatus>('planned');
   const [description, setDescription] = useState('');
   const [confirmationStartDate, setConfirmationStartDate] = useState('');
@@ -132,9 +136,41 @@ export default function LeadersScreen() {
       }
     });
     if (validStops.length > 0) {
-      const route = await calculateMultiStopRouteFromTeresina(validStops);
-      if (route.roundTripKm > 0) setDistanceKm(String(route.roundTripKm));
+      setCalculatingKm(true);
+      try {
+        const route = await calculateMultiStopRouteFromTeresina(validStops);
+        if (route.roundTripKm > 0) setDistanceKm(String(route.roundTripKm));
+      } finally {
+        setCalculatingKm(false);
+      }
+    } else {
+      setDistanceKm('');
     }
+  };
+
+  // Reordena qualquer ponto da rota (0 = parada principal, 1..N = paradas extras)
+  const moveRouteStop = (fromIndex: number, direction: -1 | 1) => {
+    const allStops: TripWaypoint[] = [
+      {
+        name: destination,
+        latitude: latitude ?? 0,
+        longitude: longitude ?? 0,
+      },
+      ...extraStops,
+    ];
+    const toIndex = fromIndex + direction;
+    if (toIndex < 0 || toIndex >= allStops.length) return;
+
+    const swapped = [...allStops];
+    [swapped[fromIndex], swapped[toIndex]] = [swapped[toIndex], swapped[fromIndex]];
+
+    const first = swapped[0];
+    const rest = swapped.slice(1);
+    setDestination(first.name);
+    setLatitude(first.latitude || undefined);
+    setLongitude(first.longitude || undefined);
+    setExtraStops(rest);
+    recalcRouteKm(first.latitude || undefined, first.longitude || undefined, rest);
   };
 
   const handlePickDraftPhotos = async () => {
@@ -429,7 +465,8 @@ export default function LeadersScreen() {
         </Text>
 
         {riders.map((member) => {
-          const memberIsLeader = member.role === 'leader' || member.role === 'admin';
+          const memberIsLeader =
+            member.role === 'leader' && member.id !== METRICS_ADMIN_USER_ID;
           const memberIsInactive = member.approval_status === 'blocked';
           const isSelf = member.id === currentUser?.id;
 
@@ -491,6 +528,18 @@ export default function LeadersScreen() {
                           {memberIsLeader ? 'Líder' : 'Integrante'}
                         </Text>
                       </View>
+                      {member.rider_type === 'mochilinha' && (
+                        <View
+                          style={[
+                            styles.roleBadge,
+                            { backgroundColor: 'rgba(168, 85, 247, 0.16)' },
+                          ]}
+                        >
+                          <Text style={[styles.roleText, { color: '#C084FC' }]}>
+                            Mochilinha
+                          </Text>
+                        </View>
+                      )}
                       {memberIsInactive && (
                         <View
                           style={[
@@ -594,6 +643,28 @@ export default function LeadersScreen() {
                 onChangeText={setTitle}
               />
 
+              <Text style={[styles.label, { color: colors.textMuted, marginBottom: 2 }]}>
+                Roteiro da Viagem (saindo da Padaria Arte Pão)
+              </Text>
+              <Text style={{ fontSize: 11, color: colors.textSubtle, marginBottom: 8 }}>
+                Coloque na ordem do trajeto. Use ↑ ↓ para mudar a sequência.
+              </Text>
+
+              <View style={styles.stopHeaderRow}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.accent }}>
+                  {extraStops.length === 0
+                    ? '1º Destino Final'
+                    : '1ª Parada (no caminho)'}
+                </Text>
+                {extraStops.length > 0 && (
+                  <Pressable
+                    onPress={() => moveRouteStop(0, 1)}
+                    style={[styles.reorderBtn, { borderColor: colors.border, backgroundColor: colors.inputBg }]}
+                  >
+                    <ArrowDown size={13} color={colors.accent} />
+                  </Pressable>
+                )}
+              </View>
               <LocationPickerField
                 destination={destination}
                 latitude={latitude}
@@ -608,42 +679,70 @@ export default function LeadersScreen() {
                 }}
               />
 
-              {extraStops.map((stop, idx) => (
-                <View key={`stop-${idx}`} style={styles.extraStopRow}>
-                  <View style={{ flex: 1 }}>
-                    <LocationPickerField
-                      destination={stop.name}
-                      latitude={stop.latitude}
-                      longitude={stop.longitude}
-                      onChange={(next) => {
-                        const updated = extraStops.map((s, i) =>
-                          i === idx
-                            ? {
-                                name: next.destination,
-                                latitude: next.latitude,
-                                longitude: next.longitude,
-                              }
-                            : s
-                        );
-                        setExtraStops(updated);
-                        if (next.calculatedRoundTripKm > 0) {
+              {extraStops.map((stop, idx) => {
+                const isLast = idx === extraStops.length - 1;
+                return (
+                  <View key={`stop-${idx}`}>
+                    <View style={styles.stopHeaderRow}>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.accent }}>
+                        {isLast
+                          ? `${idx + 2}ª Parada (Destino Final)`
+                          : `${idx + 2}ª Parada`}
+                      </Text>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <Pressable
+                          onPress={() => moveRouteStop(idx + 1, -1)}
+                          style={[styles.reorderBtn, { borderColor: colors.border, backgroundColor: colors.inputBg }]}
+                        >
+                          <ArrowUp size={13} color={colors.accent} />
+                        </Pressable>
+                        {!isLast && (
+                          <Pressable
+                            onPress={() => moveRouteStop(idx + 1, 1)}
+                            style={[styles.reorderBtn, { borderColor: colors.border, backgroundColor: colors.inputBg }]}
+                          >
+                            <ArrowDown size={13} color={colors.accent} />
+                          </Pressable>
+                        )}
+                      </View>
+                    </View>
+                    <View style={styles.extraStopRow}>
+                      <View style={{ flex: 1 }}>
+                        <LocationPickerField
+                          destination={stop.name}
+                          latitude={stop.latitude}
+                          longitude={stop.longitude}
+                          onChange={(next) => {
+                            const updated = extraStops.map((s, i) =>
+                              i === idx
+                                ? {
+                                    name: next.destination,
+                                    latitude: next.latitude,
+                                    longitude: next.longitude,
+                                  }
+                                : s
+                            );
+                            setExtraStops(updated);
+                            if (next.calculatedRoundTripKm > 0) {
+                              recalcRouteKm(latitude, longitude, updated);
+                            }
+                          }}
+                        />
+                      </View>
+                      <Pressable
+                        onPress={() => {
+                          const updated = extraStops.filter((_, i) => i !== idx);
+                          setExtraStops(updated);
                           recalcRouteKm(latitude, longitude, updated);
-                        }
-                      }}
-                    />
+                        }}
+                        style={styles.removeStopBtn}
+                      >
+                        <Trash2 size={16} color={colors.danger} />
+                      </Pressable>
+                    </View>
                   </View>
-                  <Pressable
-                    onPress={() => {
-                      const updated = extraStops.filter((_, i) => i !== idx);
-                      setExtraStops(updated);
-                      recalcRouteKm(latitude, longitude, updated);
-                    }}
-                    style={styles.removeStopBtn}
-                  >
-                    <Trash2 size={16} color={colors.danger} />
-                  </Pressable>
-                </View>
-              ))}
+                );
+              })}
 
               <Pressable
                 onPress={() =>
@@ -659,7 +758,7 @@ export default function LeadersScreen() {
               >
                 <Plus size={14} color={colors.accent} />
                 <Text style={[styles.addStopText, { color: colors.accent }]}>
-                  Adicionar Parada / Destino
+                  Adicionar {extraStops.length + 2}ª Parada / Destino
                 </Text>
               </Pressable>
 
@@ -768,21 +867,66 @@ export default function LeadersScreen() {
                 </>
               )}
 
-              <TextInput
+              <View
                 style={[
                   styles.input,
                   {
                     backgroundColor: colors.inputBg,
                     borderColor: colors.border,
-                    color: colors.text,
+                    paddingVertical: 11,
                   },
                 ]}
-                placeholder="Distância total (km)"
-                placeholderTextColor={colors.textSubtle}
-                keyboardType="numeric"
-                value={distanceKm}
-                onChangeText={setDistanceKm}
-              />
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textSubtle }}>
+                  Distância total estimada (ida e volta)
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontWeight: '800',
+                    color: distanceKm ? colors.accent : colors.textSubtle,
+                    marginTop: 2,
+                  }}
+                >
+                  {calculatingKm
+                    ? 'Calculando rota automática...'
+                    : distanceKm
+                    ? `${Number(distanceKm).toLocaleString('pt-BR')} km (ida e volta)`
+                    : 'Selecione o destino ou paradas acima para calcular'}
+                </Text>
+                {!calculatingKm && Number(distanceKm) > 0 && (() => {
+                  const est = estimateTripFuelCost(Number(distanceKm), currentUser, fuelPrefs);
+                  if (est.isElectric || est.primaryCost <= 0) return null;
+                  return (
+                    <View
+                      style={{
+                        marginTop: 8,
+                        paddingTop: 8,
+                        borderTopWidth: 1,
+                        borderTopColor: colors.border,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <Fuel size={15} color={colors.success} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                          Combustível estimado (ida/volta): ~{formatCurrencyBr(est.primaryCost)}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: colors.textSubtle, marginTop: 1 }}>
+                          {est.primaryLiters.toFixed(1).replace('.', ',')} L de {est.primaryFuelLabel} ({est.preferredFuel === 'ethanol' ? est.ethanolKmPerL : est.gasolineKmPerL} km/L)
+                          {est.isFlex && est.ethanolCost !== null
+                            ? est.preferredFuel === 'ethanol'
+                              ? ` • Gasolina: ~${formatCurrencyBr(est.gasolineCost)}`
+                              : ` • Etanol: ~${formatCurrencyBr(est.ethanolCost)}`
+                            : ''}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })()}
+              </View>
 
               <View>
                 <TextInput
@@ -996,6 +1140,18 @@ const styles = StyleSheet.create({
   },
   saveBtnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
   extraStopRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  stopHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  reorderBtn: {
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 7,
+    borderWidth: 1,
+  },
   removeStopBtn: { paddingTop: 12, paddingHorizontal: 4 },
   addStopBtn: {
     flexDirection: 'row',

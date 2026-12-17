@@ -32,10 +32,17 @@ ALTER TABLE profiles ADD COLUMN IF NOT EXISTS phone VARCHAR(30);
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS cover_url TEXT;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bike_brand VARCHAR(60);
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bike_cc INT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS bike_year INT;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS notify_group_trips BOOLEAN DEFAULT true;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS notify_member_trips BOOLEAN DEFAULT true;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'approved';
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS device_id TEXT;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS rider_type VARCHAR(20) NOT NULL DEFAULT 'piloto';
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS fuel_prefs JSONB;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS maintenance_data JSONB;
+
+ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_rider_type_check;
+ALTER TABLE profiles ADD CONSTRAINT profiles_rider_type_check CHECK (rider_type IN ('piloto', 'mochilinha'));
 
 ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_approval_status_check;
 ALTER TABLE profiles ADD CONSTRAINT profiles_approval_status_check CHECK (approval_status IN ('pending', 'approved', 'blocked'));
@@ -68,7 +75,7 @@ ALTER TABLE profiles ADD CONSTRAINT profiles_role_check CHECK (role IN ('admin',
 CREATE OR REPLACE FUNCTION handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
-  INSERT INTO public.profiles (id, full_name, nickname, phone, bike_brand, bike_model, bike_cc, avatar_url, approval_status, device_id)
+  INSERT INTO public.profiles (id, full_name, nickname, phone, bike_brand, bike_model, bike_cc, bike_year, avatar_url, approval_status, device_id, rider_type)
   VALUES (
     NEW.id,
     COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
@@ -80,9 +87,14 @@ BEGIN
     NEW.raw_user_meta_data->>'bike_brand',
     NEW.raw_user_meta_data->>'bike_model',
     NULLIF(NEW.raw_user_meta_data->>'bike_cc', '')::INT,
+    NULLIF(NEW.raw_user_meta_data->>'bike_year', '')::INT,
     COALESCE(NEW.raw_user_meta_data->>'avatar_url', NEW.raw_user_meta_data->>'picture'),
     'pending',
-    NEW.raw_user_meta_data->>'device_id'
+    NEW.raw_user_meta_data->>'device_id',
+    CASE
+      WHEN NEW.raw_user_meta_data->>'rider_type' = 'mochilinha' THEN 'mochilinha'
+      ELSE 'piloto'
+    END
   )
   ON CONFLICT (id) DO NOTHING;
   RETURN NEW;
