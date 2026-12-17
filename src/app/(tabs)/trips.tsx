@@ -75,6 +75,8 @@ export default function TripsScreen() {
   const [returnDate, setReturnDate] = useState('2027-02-20');
   const [meetingTime, setMeetingTime] = useState('06:00');
   const [meetingPoint, setMeetingPoint] = useState('');
+  const [meetingLatitude, setMeetingLatitude] = useState<number | undefined>(undefined);
+  const [meetingLongitude, setMeetingLongitude] = useState<number | undefined>(undefined);
   const [tripStyle, setTripStyle] = useState<TripStyle>('bate_e_volta');
   const [distanceKm, setDistanceKm] = useState('');
   const [calculatingKm, setCalculatingKm] = useState(false);
@@ -91,7 +93,9 @@ export default function TripsScreen() {
   const recalcRouteKm = async (
     mainLat: number | undefined,
     mainLng: number | undefined,
-    stops: TripWaypoint[]
+    stops: TripWaypoint[],
+    originLat: number | undefined = meetingLatitude,
+    originLng: number | undefined = meetingLongitude
   ) => {
     const validStops: { latitude: number; longitude: number }[] = [];
     if (typeof mainLat === 'number' && typeof mainLng === 'number') {
@@ -105,7 +109,11 @@ export default function TripsScreen() {
     if (validStops.length > 0) {
       setCalculatingKm(true);
       try {
-        const route = await calculateMultiStopRouteFromTeresina(validStops);
+        const customOrigin =
+          typeof originLat === 'number' && typeof originLng === 'number'
+            ? { latitude: originLat, longitude: originLng }
+            : null;
+        const route = await calculateMultiStopRouteFromTeresina(validStops, customOrigin);
         if (route.roundTripKm > 0) setDistanceKm(String(route.roundTripKm));
       } finally {
         setCalculatingKm(false);
@@ -183,6 +191,8 @@ export default function TripsScreen() {
     setReturnDate('2027-02-20');
     setMeetingTime('06:00');
     setMeetingPoint('');
+    setMeetingLatitude(undefined);
+    setMeetingLongitude(undefined);
     setTripStyle('bate_e_volta');
     setDistanceKm('');
     setStatus('planned');
@@ -213,6 +223,10 @@ export default function TripsScreen() {
     setReturnDate(trip.return_date || trip.trip_date || '2027-02-20');
     setMeetingTime(trip.meeting_time || '06:00');
     setMeetingPoint(trip.meeting_point || '');
+    const mLat = typeof trip.meeting_latitude === 'number' ? trip.meeting_latitude : undefined;
+    const mLng = typeof trip.meeting_longitude === 'number' ? trip.meeting_longitude : undefined;
+    setMeetingLatitude(mLat);
+    setMeetingLongitude(mLng);
     setTripStyle(trip.trip_style ?? 'bate_e_volta');
     setDistanceKm(trip.distance_km ? String(trip.distance_km) : '');
     setStatus(trip.status);
@@ -230,7 +244,7 @@ export default function TripsScreen() {
     setPaymentDeadline(trip.payment_deadline || '');
     setModalVisible(true);
     if (typeof trip.latitude === 'number' && typeof trip.longitude === 'number') {
-      recalcRouteKm(trip.latitude, trip.longitude, trip.waypoints ?? []);
+      recalcRouteKm(trip.latitude, trip.longitude, trip.waypoints ?? [], mLat, mLng);
     }
   };
 
@@ -261,7 +275,9 @@ export default function TripsScreen() {
       trip_date: tripDate,
       return_date: returnDate || undefined,
       meeting_time: status === 'planned' ? meetingTime : undefined,
-      meeting_point: status === 'planned' ? meetingPoint.trim() || undefined : undefined,
+      meeting_point: meetingPoint.trim() || undefined,
+      meeting_latitude: meetingLatitude ?? null,
+      meeting_longitude: meetingLongitude ?? null,
       trip_style: tripStyle,
       distance_km: Number(distanceKm) || 0,
       status,
@@ -770,8 +786,37 @@ export default function TripsScreen() {
                 onChangeText={setTitle}
               />
 
+              {/* Ponto de Encontro (Opcional — vem primeiro que o endereço da viagem) */}
               <Text style={[styles.label, { color: colors.textMuted, marginBottom: 2 }]}>
-                Roteiro da Viagem (saindo da Padaria Arte Pão)
+                Ponto de Encontro / Saída (opcional)
+              </Text>
+              <Text style={{ fontSize: 11, color: colors.textSubtle, marginBottom: 6 }}>
+                Opcional: marque no mapa para calcular a rota saindo dele (e edite o nome se quiser). Se deixar sem ponto, a rota sai da Padaria Arte Pão.
+              </Text>
+              <LocationPickerField
+                destination={meetingPoint}
+                latitude={meetingLatitude}
+                longitude={meetingLongitude}
+                placeholder="Ex: Posto Shell Frei Serafim (ou escolha no mapa)"
+                modalTitle="Toque no mapa para marcar o Ponto de Encontro"
+                allowClear
+                skipAutoRoute
+                onChange={(next) => {
+                  const prevLat = meetingLatitude;
+                  const prevLng = meetingLongitude;
+                  setMeetingPoint(next.destination);
+                  setMeetingLatitude(next.latitude);
+                  setMeetingLongitude(next.longitude);
+                  if (next.latitude !== prevLat || next.longitude !== prevLng) {
+                    recalcRouteKm(latitude, longitude, extraStops, next.latitude, next.longitude);
+                  }
+                }}
+              />
+
+              <Text style={[styles.label, { color: colors.textMuted, marginBottom: 2 }]}>
+                {typeof meetingLatitude === 'number' && typeof meetingLongitude === 'number'
+                  ? `Roteiro da Viagem (saindo de ${meetingPoint.trim() || 'Ponto de Encontro'})`
+                  : 'Roteiro da Viagem (saindo da Padaria Arte Pão)'}
               </Text>
               <Text style={{ fontSize: 11, color: colors.textSubtle, marginBottom: 8 }}>
                 Coloque na ordem do trajeto. Use ↑ ↓ para mudar a sequência.
@@ -797,10 +842,17 @@ export default function TripsScreen() {
                 latitude={latitude}
                 longitude={longitude}
                 onChange={(next) => {
+                  const coordsChanged =
+                    next.latitude !== latitude || next.longitude !== longitude;
                   setDestination(next.destination);
                   setLatitude(next.latitude);
                   setLongitude(next.longitude);
-                  if (next.calculatedRoundTripKm > 0) {
+                  if (
+                    next.calculatedRoundTripKm > 0 ||
+                    (coordsChanged &&
+                      typeof next.latitude === 'number' &&
+                      typeof next.longitude === 'number')
+                  ) {
                     recalcRouteKm(next.latitude, next.longitude, extraStops);
                   }
                 }}
@@ -837,20 +889,24 @@ export default function TripsScreen() {
                       <View style={{ flex: 1 }}>
                         <LocationPickerField
                           destination={stop.name}
-                          latitude={stop.latitude}
-                          longitude={stop.longitude}
+                          latitude={stop.latitude || undefined}
+                          longitude={stop.longitude || undefined}
                           onChange={(next) => {
                             const updated = extraStops.map((s, i) =>
                               i === idx
                                 ? {
                                     name: next.destination,
-                                    latitude: next.latitude,
-                                    longitude: next.longitude,
+                                    latitude: next.latitude ?? 0,
+                                    longitude: next.longitude ?? 0,
                                   }
                                 : s
                             );
                             setExtraStops(updated);
-                            if (next.calculatedRoundTripKm > 0) {
+                            if (
+                              next.calculatedRoundTripKm > 0 ||
+                              ((next.latitude ?? 0) !== stop.latitude ||
+                                (next.longitude ?? 0) !== stop.longitude)
+                            ) {
                               recalcRouteKm(latitude, longitude, updated);
                             }
                           }}
@@ -970,20 +1026,6 @@ export default function TripsScreen() {
                     label="Horário do Ponto de Encontro"
                     value={meetingTime}
                     onChange={setMeetingTime}
-                  />
-                  <TextInput
-                    style={[
-                      styles.input,
-                      {
-                        backgroundColor: colors.inputBg,
-                        borderColor: colors.border,
-                        color: colors.text,
-                      },
-                    ]}
-                    placeholder="Ponto de encontro (ex: Posto Shell Frei Serafim)"
-                    placeholderTextColor={colors.textSubtle}
-                    value={meetingPoint}
-                    onChangeText={setMeetingPoint}
                   />
                   <TripOptionalDetailsSection
                     confirmationStartDate={confirmationStartDate}

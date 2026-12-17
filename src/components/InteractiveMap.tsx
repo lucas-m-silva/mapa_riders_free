@@ -5,13 +5,14 @@ import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { useApp } from '../contexts/AppContext';
 import { Trip } from '../types/models';
 import { formatBrDate } from './DateTimePickerField';
-import { TERESINA_COORDS } from '../utils/routing';
+import { RouteOrigin, TERESINA_COORDS } from '../utils/routing';
 
 interface InteractiveMapProps {
   trips: Trip[];
   selectedTripId?: string | null;
   selectedTripCalculatedKm?: number | null;
   routeCoordinates?: [number, number][];
+  origin?: RouteOrigin | null;
   onSelectTrip?: (tripId: string) => void;
   onInteractionChange?: (active: boolean) => void;
   height?: number;
@@ -22,6 +23,7 @@ export function InteractiveMap({
   selectedTripId,
   selectedTripCalculatedKm = null,
   routeCoordinates = [],
+  origin = null,
   onSelectTrip,
   onInteractionChange,
   height = 350,
@@ -150,12 +152,31 @@ export function InteractiveMap({
       });
     });
 
+    const activeOrigin =
+      origin &&
+      typeof origin.latitude === 'number' &&
+      typeof origin.longitude === 'number' &&
+      Number.isFinite(origin.latitude) &&
+      Number.isFinite(origin.longitude)
+        ? {
+            latitude: origin.latitude,
+            longitude: origin.longitude,
+            name: origin.name?.trim() || 'Ponto de Encontro',
+            isCustom: true,
+          }
+        : { ...TERESINA_COORDS, isCustom: false };
+
     const payload = JSON.stringify(tripMarkers);
     const routeJson = JSON.stringify(routeCoordinates);
     const originJson = JSON.stringify([
-      TERESINA_COORDS.latitude,
-      TERESINA_COORDS.longitude,
+      activeOrigin.latitude,
+      activeOrigin.longitude,
     ]);
+    const originPopupJson = JSON.stringify(
+      activeOrigin.isCustom
+        ? `<b>${activeOrigin.name}</b><br/>Ponto de encontro / saída`
+        : '<b>Padaria Arte Pão</b><br/>Ponto de partida (Teresina)'
+    );
 
     return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -388,14 +409,15 @@ export function InteractiveMap({
       } catch (e) {}
     });
 
-    // Ponto de partida: Padaria Arte Pão (Teresina)
+    // Ponto de partida (Ponto de Encontro ou Padaria Arte Pão)
+    const originPopupHtml = ${originPopupJson};
     L.circleMarker(originCoords, {
       radius: 7,
       fillColor: '#2563EB',
       color: '#ffffff',
       weight: 2,
       fillOpacity: 1
-    }).addTo(map).bindPopup('<b>Padaria Arte Pão</b><br/>Ponto de partida (Teresina)');
+    }).addTo(map).bindPopup(originPopupHtml);
 
     const routeCoords = ${routeJson};
     if (routeCoords.length > 1) {
@@ -444,7 +466,7 @@ export function InteractiveMap({
   </script>
 </body>
 </html>`;
-  }, [trips, selectedTripId, selectedTripCalculatedKm, routeCoordinates, isLight]);
+  }, [trips, selectedTripId, selectedTripCalculatedKm, routeCoordinates, origin, isLight]);
 
   const handleWebViewMessage = (event: WebViewMessageEvent) => {
     try {

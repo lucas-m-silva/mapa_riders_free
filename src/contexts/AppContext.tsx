@@ -64,6 +64,8 @@ export interface CreateTripInput {
   return_date?: string;
   meeting_time?: string;
   meeting_point?: string;
+  meeting_latitude?: number | null;
+  meeting_longitude?: number | null;
   trip_style?: TripStyle;
   distance_km: number;
   status: TripStatus;
@@ -949,6 +951,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return_date: tripPayload.return_date ?? null,
         meeting_time: tripPayload.meeting_time ?? null,
         meeting_point: tripPayload.meeting_point ?? null,
+        meeting_latitude: tripPayload.meeting_latitude ?? null,
+        meeting_longitude: tripPayload.meeting_longitude ?? null,
         trip_style: tripPayload.trip_style ?? 'bate_e_volta',
         distance_km: tripPayload.distance_km,
         status: tripPayload.status,
@@ -1023,6 +1027,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return_date: input.return_date ?? null,
       meeting_time: input.meeting_time ?? null,
       meeting_point: input.meeting_point ?? null,
+      meeting_latitude: input.meeting_latitude ?? null,
+      meeting_longitude: input.meeting_longitude ?? null,
       trip_style: input.trip_style ?? 'bate_e_volta',
       distance_km: input.distance_km,
       status: input.status,

@@ -1,8 +1,36 @@
+export interface RouteOrigin {
+  latitude: number;
+  longitude: number;
+  name?: string;
+}
+
 export const TERESINA_COORDS = {
   latitude: -5.1751948,
   longitude: -42.7929692,
   name: 'Padaria Arte Pão',
 };
+
+export function getTripOrigin(trip?: {
+  meeting_latitude?: number | null;
+  meeting_longitude?: number | null;
+  meeting_point?: string | null;
+} | null): RouteOrigin & { name: string; isCustom: boolean } {
+  if (
+    trip &&
+    typeof trip.meeting_latitude === 'number' &&
+    typeof trip.meeting_longitude === 'number' &&
+    Number.isFinite(trip.meeting_latitude) &&
+    Number.isFinite(trip.meeting_longitude)
+  ) {
+    return {
+      latitude: trip.meeting_latitude,
+      longitude: trip.meeting_longitude,
+      name: trip.meeting_point?.trim() || 'Ponto de Encontro',
+      isCustom: true,
+    };
+  }
+  return { ...TERESINA_COORDS, isCustom: false };
+}
 
 function toRad(deg: number) {
   return (deg * Math.PI) / 180;
@@ -29,24 +57,39 @@ export function estimateRoadKmFromTeresina(lat: number, lng: number): number {
 
 export async function calculateRouteFromTeresina(
   destLat: number,
-  destLng: number
+  destLng: number,
+  customOrigin?: RouteOrigin | null
 ): Promise<{ roundTripKm: number; oneWayKm: number; coordinates: [number, number][] }> {
-  return calculateMultiStopRouteFromTeresina([{ latitude: destLat, longitude: destLng }]);
+  return calculateMultiStopRouteFromTeresina(
+    [{ latitude: destLat, longitude: destLng }],
+    customOrigin
+  );
 }
 
 /**
- * Calcula a rota rodoviária encadeada saindo da Padaria Arte Pão (Teresina),
- * passando por todas as paradas na ordem cadastrada e retornando à origem (ida e volta real).
+ * Calcula a rota rodoviária encadeada saindo do Ponto de Encontro (se definido)
+ * ou da Padaria Arte Pão (Teresina), passando por todas as paradas na ordem
+ * cadastrada e retornando à origem (ida e volta real).
  */
 export async function calculateMultiStopRouteFromTeresina(
-  stops: { latitude: number; longitude: number }[]
+  stops: { latitude: number; longitude: number }[],
+  customOrigin?: RouteOrigin | null
 ): Promise<{ roundTripKm: number; oneWayKm: number; coordinates: [number, number][] }> {
   if (!stops.length) {
     return { roundTripKm: 0, oneWayKm: 0, coordinates: [] };
   }
 
-  const outboundPoints = [TERESINA_COORDS, ...stops];
-  const loopPoints = [TERESINA_COORDS, ...stops, TERESINA_COORDS];
+  const originPoint =
+    customOrigin &&
+    typeof customOrigin.latitude === 'number' &&
+    typeof customOrigin.longitude === 'number' &&
+    Number.isFinite(customOrigin.latitude) &&
+    Number.isFinite(customOrigin.longitude)
+      ? customOrigin
+      : TERESINA_COORDS;
+
+  const outboundPoints = [originPoint, ...stops];
+  const loopPoints = [originPoint, ...stops, originPoint];
   const outboundCoordString = outboundPoints
     .map((p) => `${p.longitude},${p.latitude}`)
     .join(';');
@@ -112,17 +155,27 @@ export async function calculateMultiStopRouteFromTeresina(
 }
 
 /**
- * Monta link oficial de direções no Google Maps partindo da Padaria Arte Pão
- * e incluindo destino final e todas as paradas intermediárias (expedições).
+ * Monta link oficial de direções no Google Maps partindo do Ponto de Encontro
+ * (quando definido) ou da Padaria Arte Pão, incluindo destino final e paradas.
  */
 export function buildGoogleMapsRouteUrl(
-  stops: { latitude: number; longitude: number }[]
+  stops: { latitude: number; longitude: number }[],
+  customOrigin?: RouteOrigin | null
 ): string {
+  const originPoint =
+    customOrigin &&
+    typeof customOrigin.latitude === 'number' &&
+    typeof customOrigin.longitude === 'number' &&
+    Number.isFinite(customOrigin.latitude) &&
+    Number.isFinite(customOrigin.longitude)
+      ? customOrigin
+      : TERESINA_COORDS;
+
   if (!stops.length) {
-    return `https://www.google.com/maps/search/?api=1&query=${TERESINA_COORDS.latitude},${TERESINA_COORDS.longitude}`;
+    return `https://www.google.com/maps/search/?api=1&query=${originPoint.latitude},${originPoint.longitude}`;
   }
 
-  const origin = `${TERESINA_COORDS.latitude},${TERESINA_COORDS.longitude}`;
+  const origin = `${originPoint.latitude},${originPoint.longitude}`;
   const destination = `${stops[stops.length - 1].latitude},${stops[stops.length - 1].longitude}`;
   const waypoints =
     stops.length > 1

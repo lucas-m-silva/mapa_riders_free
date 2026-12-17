@@ -167,6 +167,8 @@ export interface Trip {
   return_date?: string | null; // YYYY-MM-DD
   meeting_time?: string | null; // HH:mm
   meeting_point?: string | null;
+  meeting_latitude?: number | null;
+  meeting_longitude?: number | null;
   trip_style?: TripStyle | null;
   distance_km: number;
   status: TripStatus;

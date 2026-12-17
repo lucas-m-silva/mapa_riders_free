@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { MapPin, Search, X } from 'lucide-react-native';
+import { Check, MapPin, Pencil, Search, X } from 'lucide-react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { useApp } from '../contexts/AppContext';
 import { calculateRouteFromTeresina, TERESINA_COORDS } from '../utils/routing';
@@ -104,10 +104,14 @@ interface LocationPickerFieldProps {
   destination: string;
   latitude?: number;
   longitude?: number;
+  placeholder?: string;
+  modalTitle?: string;
+  allowClear?: boolean;
+  skipAutoRoute?: boolean;
   onChange: (next: {
     destination: string;
-    latitude: number;
-    longitude: number;
+    latitude?: number;
+    longitude?: number;
     calculatedRoundTripKm: number;
   }) => void;
 }
@@ -116,11 +120,16 @@ export function LocationPickerField({
   destination,
   latitude,
   longitude,
+  placeholder = 'Destino / endereço (digite para buscar)',
+  modalTitle = 'Toque no mapa para selecionar o destino',
+  allowClear = false,
+  skipAutoRoute = false,
   onChange,
 }: LocationPickerFieldProps) {
   const { colors, theme } = useApp();
   const isLight = theme === 'light';
   const [query, setQuery] = useState(destination);
+  const [editingName, setEditingName] = useState(false);
   const [suggestions, setSuggestions] = useState<NominatimItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
@@ -129,6 +138,7 @@ export function LocationPickerField({
   const [mapSearching, setMapSearching] = useState(false);
   const skipNextMapSearchRef = useRef(false);
   const skipNextSearchRef = useRef(true);
+  const inputRef = useRef<TextInput | null>(null);
   const webViewRef = useRef<{ injectJavaScript: (js: string) => void } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -141,6 +151,12 @@ export function LocationPickerField({
   }, [destination]);
 
   useEffect(() => {
+    if (editingName) {
+      setSuggestions([]);
+      setSearching(false);
+      return;
+    }
+
     if (skipNextSearchRef.current) {
       skipNextSearchRef.current = false;
       return;
@@ -165,9 +181,18 @@ export function LocationPickerField({
     }, 450);
 
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, editingName]);
 
   const applyCoordinates = async (name: string, lat: number, lng: number) => {
+    if (skipAutoRoute) {
+      onChange({
+        destination: name,
+        latitude: lat,
+        longitude: lng,
+        calculatedRoundTripKm: 0,
+      });
+      return;
+    }
     const route = await calculateRouteFromTeresina(lat, lng);
     onChange({
       destination: name,
@@ -180,6 +205,7 @@ export function LocationPickerField({
   const handleSelectSuggestion = async (item: NominatimItem) => {
     const shortName = item.display_name.split(',').slice(0, 2).join(', ');
     skipNextSearchRef.current = true;
+    setEditingName(false);
     setQuery(shortName);
     setSuggestions([]);
     await applyCoordinates(shortName, Number(item.lat), Number(item.lon));
@@ -300,8 +326,13 @@ export function LocationPickerField({
         const data =
           typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
         if (data?.type === 'pickLocation') {
-          const label = query.trim() || `${data.lat.toFixed(4)}, ${data.lng.toFixed(4)}`;
+          const looksLikeCoords = /^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$/.test(query.trim());
+          const label =
+            query.trim() && !looksLikeCoords
+              ? query.trim()
+              : `${data.lat.toFixed(4)}, ${data.lng.toFixed(4)}`;
           skipNextSearchRef.current = true;
+          setQuery(label);
           setSuggestions([]);
           setMapModalOpen(false);
           await applyCoordinates(label, data.lat, data.lng);
@@ -552,8 +583,13 @@ export function LocationPickerField({
     try {
       const data = JSON.parse(event.nativeEvent.data);
       if (data?.type === 'pickLocation') {
-        const label = query.trim() || `${data.lat.toFixed(4)}, ${data.lng.toFixed(4)}`;
+        const looksLikeCoords = /^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$/.test(query.trim());
+        const label =
+          query.trim() && !looksLikeCoords
+            ? query.trim()
+            : `${data.lat.toFixed(4)}, ${data.lng.toFixed(4)}`;
         skipNextSearchRef.current = true;
+        setQuery(label);
         setSuggestions([]);
         setMapModalOpen(false);
         await applyCoordinates(label, data.lat, data.lng);
@@ -565,39 +601,156 @@ export function LocationPickerField({
     }
   };
 
+  const hasCoords =
+    typeof latitude === 'number' &&
+    typeof longitude === 'number' &&
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    (latitude !== 0 || longitude !== 0);
+
   return (
     <View style={styles.wrapper}>
       <View
         style={[
           styles.inputRow,
-          { backgroundColor: colors.inputBg, borderColor: colors.border },
+          {
+            backgroundColor: colors.inputBg,
+            borderColor: editingName ? colors.accent : colors.border,
+          },
         ]}
       >
-        <Search size={16} color={colors.textSubtle} />
+        {editingName ? (
+          <Pencil size={15} color={colors.accent} />
+        ) : (
+          <Search size={16} color={colors.textSubtle} />
+        )}
         <TextInput
+          ref={inputRef}
           style={[styles.input, { color: colors.text }]}
-          placeholder="Destino / endereço (digite para buscar)"
+          placeholder={
+            editingName
+              ? 'Digite o nome desejado para este local'
+              : placeholder
+          }
           placeholderTextColor={colors.textSubtle}
           value={query}
+          returnKeyType={editingName ? 'done' : 'search'}
+          onSubmitEditing={() => {
+            if (editingName) {
+              skipNextSearchRef.current = true;
+              setEditingName(false);
+            }
+          }}
           onChangeText={(txt) => {
             setQuery(txt);
             onChange({
               destination: txt,
-              latitude: latitude ?? TERESINA_COORDS.latitude,
-              longitude: longitude ?? TERESINA_COORDS.longitude,
+              latitude: hasCoords ? latitude : undefined,
+              longitude: hasCoords ? longitude : undefined,
               calculatedRoundTripKm: 0,
             });
           }}
         />
-        {searching && <ActivityIndicator size="small" color={colors.accent} />}
-        <Pressable
-          onPress={() => setMapModalOpen(true)}
-          style={[styles.mapPickBtn, { backgroundColor: colors.accentSoft }]}
-        >
-          <MapPin size={15} color={colors.accent} />
-          <Text style={[styles.mapPickText, { color: colors.accent }]}>Mapa</Text>
-        </Pressable>
+        {!editingName && searching && (
+          <ActivityIndicator size="small" color={colors.accent} />
+        )}
+        {editingName ? (
+          <Pressable
+            onPress={() => {
+              skipNextSearchRef.current = true;
+              setEditingName(false);
+            }}
+            style={[styles.mapPickBtn, { backgroundColor: colors.accent }]}
+          >
+            <Check size={14} color="#fff" />
+            <Text style={[styles.mapPickText, { color: '#fff' }]}>OK</Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            onPress={() => {
+              setEditingName(false);
+              setMapModalOpen(true);
+            }}
+            style={[styles.mapPickBtn, { backgroundColor: colors.accentSoft }]}
+          >
+            <MapPin size={15} color={colors.accent} />
+            <Text style={[styles.mapPickText, { color: colors.accent }]}>Mapa</Text>
+          </Pressable>
+        )}
       </View>
+
+      {hasCoords && (
+        <View style={styles.coordsInfoRow}>
+          <Text
+            style={[
+              styles.coordsInfoText,
+              { color: editingName ? colors.accent : colors.textSubtle },
+            ]}
+          >
+            {editingName
+              ? 'Editando nome (não altera o ponto marcado no mapa)'
+              : `Ponto no mapa: ${latitude!.toFixed(4)}, ${longitude!.toFixed(4)}`}
+          </Text>
+          <View style={styles.coordsActions}>
+            <Pressable
+              onPress={() => {
+                if (editingName) {
+                  skipNextSearchRef.current = true;
+                  setEditingName(false);
+                } else {
+                  skipNextSearchRef.current = true;
+                  setSuggestions([]);
+                  setSearching(false);
+                  setEditingName(true);
+                  setTimeout(() => inputRef.current?.focus(), 60);
+                }
+              }}
+              style={[
+                styles.editNameBtn,
+                {
+                  backgroundColor: editingName ? colors.accent : colors.accentSoft,
+                },
+              ]}
+              hitSlop={6}
+            >
+              {editingName ? (
+                <Check size={11} color="#fff" />
+              ) : (
+                <Pencil size={11} color={colors.accent} />
+              )}
+              <Text
+                style={[
+                  styles.editNameText,
+                  { color: editingName ? '#fff' : colors.accent },
+                ]}
+              >
+                {editingName ? 'Concluir' : 'Editar nome'}
+              </Text>
+            </Pressable>
+            {allowClear && (
+              <Pressable
+                onPress={() => {
+                  skipNextSearchRef.current = true;
+                  setEditingName(false);
+                  setQuery('');
+                  setSuggestions([]);
+                  onChange({
+                    destination: '',
+                    latitude: undefined,
+                    longitude: undefined,
+                    calculatedRoundTripKm: 0,
+                  });
+                }}
+                hitSlop={6}
+              >
+                <Text style={[styles.clearPointText, { color: colors.danger }]}>
+                  Limpar
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )}
 
       {suggestions.length > 0 && (
         <View
@@ -641,7 +794,7 @@ export function LocationPickerField({
           >
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.text }]}>
-                Toque no mapa para selecionar o destino
+                {modalTitle}
               </Text>
               <Pressable onPress={() => setMapModalOpen(false)}>
                 <X size={22} color={colors.textSubtle} />
@@ -759,6 +912,30 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   mapPickText: { fontSize: 12, fontWeight: '700' },
+  coordsInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 5,
+    paddingHorizontal: 4,
+  },
+  coordsInfoText: { fontSize: 10.5, flex: 1 },
+  coordsActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  editNameBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  editNameText: { fontSize: 11, fontWeight: '700' },
+  clearPointText: { fontSize: 11, fontWeight: '700' },
   suggestionsBox: {
     marginTop: 4,
     borderRadius: 10,

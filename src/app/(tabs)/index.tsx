@@ -45,6 +45,7 @@ import {
   buildGoogleMapsRouteUrl,
   buildWhatsAppUrl,
   calculateMultiStopRouteFromTeresina,
+  getTripOrigin,
 } from '../../utils/routing';
 
 export default function RidersFreeHomeScreen() {
@@ -157,6 +158,11 @@ export default function RidersFreeHomeScreen() {
     return formatRiderLabel(rider);
   }, [selectedRiderFilter, riders]);
 
+  const selectedOrigin = useMemo(
+    () => getTripOrigin(selectedTrip),
+    [selectedTrip]
+  );
+
   const handleSelectTrip = async (tripId: string) => {
     setSelectedTripId(tripId);
     const trip = visibleTrips.find((t) => t.id === tripId);
@@ -172,7 +178,8 @@ export default function RidersFreeHomeScreen() {
           longitude: w.longitude,
         })),
       ];
-      const route = await calculateMultiStopRouteFromTeresina(stops);
+      const tripOrigin = getTripOrigin(trip);
+      const route = await calculateMultiStopRouteFromTeresina(stops, tripOrigin);
       setRouteCoords(route.coordinates);
       setCalculatedTripKm(route.roundTripKm);
     } else if (trip) {
@@ -296,6 +303,7 @@ export default function RidersFreeHomeScreen() {
             selectedTripId={selectedTripId}
             selectedTripCalculatedKm={calculatedTripKm}
             routeCoordinates={routeCoords}
+            origin={selectedOrigin}
             onSelectTrip={handleSelectTrip}
             onInteractionChange={setMapDragging}
             height={340}
@@ -362,7 +370,7 @@ export default function RidersFreeHomeScreen() {
                     </Text>
                   )}
                   <Text style={[styles.selectedMeta, { color: colors.accent }]}>
-                    Rota calculada (Padaria Arte Pão ida/volta):{' '}
+                    Rota calculada ({selectedOrigin.name} ida/volta):{' '}
                     {(calculatedTripKm ?? selectedTrip.distance_km).toLocaleString('pt-BR')} km
                   </Text>
                   {selectedTrip.meeting_point || selectedTrip.meeting_time ? (
@@ -622,7 +630,7 @@ export default function RidersFreeHomeScreen() {
                           longitude: w.longitude,
                         })),
                       ];
-                      Linking.openURL(buildGoogleMapsRouteUrl(stops));
+                      Linking.openURL(buildGoogleMapsRouteUrl(stops, selectedOrigin));
                     }}
                   >
                     <Navigation size={16} color={colors.accent} />
