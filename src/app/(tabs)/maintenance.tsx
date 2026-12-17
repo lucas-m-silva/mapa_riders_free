@@ -27,6 +27,7 @@ import {
   Pencil,
   RotateCcw,
   Save,
+  SlidersHorizontal,
   Trash2,
   Wrench,
   X,
@@ -39,6 +40,7 @@ import {
   MaintenanceItemSpec,
 } from '../../data/motorcycleMaintenanceDb';
 import {
+  CustomBikeSpecs,
   formatCurrencyBr,
   MaintenanceHistoryEntry,
   MaintenanceItemRecord,
@@ -275,6 +277,7 @@ export default function MaintenanceScreen() {
     colors,
     currentUser,
     fuelPrefs,
+    updateFuelPrefs,
     maintenanceData,
     updateMaintenanceData,
   } = useApp();
@@ -300,6 +303,35 @@ export default function MaintenanceScreen() {
     [currentUser, fuelPrefs]
   );
 
+  // Valores efetivos da Ficha Técnica (respeitando edições do usuário)
+  const customSpecs: CustomBikeSpecs = maintenanceData.customSpecs ?? {};
+  const effectiveOilSpec = customSpecs.oilSpec?.trim() || bikeSpec.oilSpec;
+  const effectiveOilCapacity =
+    customSpecs.oilCapacity?.trim() || bikeSpec.oilCapacity;
+  const effectiveSparkPlug =
+    customSpecs.sparkPlugCode?.trim() || bikeSpec.sparkPlugCode;
+  const effectiveTirePressure =
+    customSpecs.tirePressure?.trim() || bikeSpec.tirePressure;
+  const effectiveTankLiters =
+    customSpecs.tankLiters != null && customSpecs.tankLiters > 0
+      ? customSpecs.tankLiters
+      : bikeSpec.tankLiters;
+
+  const hasAnyCustomSpec = Boolean(
+    customSpecs.oilSpec?.trim() ||
+      customSpecs.oilCapacity?.trim() ||
+      customSpecs.sparkPlugCode?.trim() ||
+      customSpecs.tirePressure?.trim() ||
+      (customSpecs.tankLiters != null &&
+        Math.abs(customSpecs.tankLiters - bikeSpec.tankLiters) > 0.01) ||
+      (fuelPrefs.gasolineKmPerL != null &&
+        Math.abs(fuelPrefs.gasolineKmPerL - bikeSpec.gasolineKmPerL) > 0.01) ||
+      (resolvedFuel.isFlex &&
+        fuelPrefs.ethanolKmPerL != null &&
+        bikeSpec.ethanolKmPerL != null &&
+        Math.abs(fuelPrefs.ethanolKmPerL - bikeSpec.ethanolKmPerL) > 0.01)
+  );
+
   const [odometerInput, setOdometerInput] = useState(
     String(maintenanceData.currentOdometerKm || '')
   );
@@ -307,9 +339,19 @@ export default function MaintenanceScreen() {
   const [statusFilter, setStatusFilter] = useState<FilterTab>('all');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
 
-  // Modal de edição/registro do item
+  // Modal de edição da Ficha Técnica & Consumo (Óleo, Vela, Calibragem, Consumo, Tanque)
+  const [specsModalVisible, setSpecsModalVisible] = useState(false);
+  const [specOilInput, setSpecOilInput] = useState('');
+  const [specOilCapInput, setSpecOilCapInput] = useState('');
+  const [specSparkInput, setSpecSparkInput] = useState('');
+  const [specTireInput, setSpecTireInput] = useState('');
+  const [specTankInput, setSpecTankInput] = useState('');
+  const [specGasKmLInput, setSpecGasKmLInput] = useState('');
+  const [specEthanolKmLInput, setSpecEthanolKmLInput] = useState('');
+
+  // Modal separado por ação do item: 'log' (Registrar Última Troca) ou 'intervals' (Configurar Intervalos)
   const [editingSpec, setEditingSpec] = useState<MaintenanceItemSpec | null>(null);
-  const [modalMode, setModalMode] = useState<'edit' | 'log_now'>('edit');
+  const [modalMode, setModalMode] = useState<'log' | 'intervals'>('log');
   const [lastKmInput, setLastKmInput] = useState('');
   const [lastDateInput, setLastDateInput] = useState(todayIso());
   const [intervalKmInput, setIntervalKmInput] = useState('');
@@ -347,11 +389,42 @@ export default function MaintenanceScreen() {
 
   const computedItems = useMemo(() => {
     return bikeSpec.items
-      .map((spec) =>
-        computeItemStatus(spec, maintenanceData.items[spec.key], liveOdometerKm)
-      )
+      .map((baseSpec) => {
+        // Reflete os valores customizados de óleo, vela e calibragem na descrição do card
+        let spec = baseSpec;
+        if (baseSpec.key === 'engine_oil') {
+          spec = {
+            ...baseSpec,
+            description: `${effectiveOilSpec} • Capacidade: ${effectiveOilCapacity}. Trocar por KM ou tempo, o que ocorrer primeiro.`,
+          };
+        } else if (baseSpec.key === 'spark_plug') {
+          spec = {
+            ...baseSpec,
+            description: `Vela: ${effectiveSparkPlug}. Conferir folga do eletrodo e trocar no intervalo.`,
+          };
+        } else if (baseSpec.key === 'tire_front') {
+          spec = {
+            ...baseSpec,
+            description: `Desgaste, TWI e validade do pneu dianteiro. Calibragem: ${effectiveTirePressure}.`,
+          };
+        } else if (baseSpec.key === 'tire_rear') {
+          spec = {
+            ...baseSpec,
+            description: `Desgaste, TWI e validade do pneu traseiro (gasta mais rápido por tração). Calibragem: ${effectiveTirePressure}.`,
+          };
+        }
+        return computeItemStatus(spec, maintenanceData.items[spec.key], liveOdometerKm);
+      })
       .sort((a, b) => a.sortScore - b.sortScore);
-  }, [bikeSpec.items, maintenanceData.items, liveOdometerKm]);
+  }, [
+    bikeSpec.items,
+    maintenanceData.items,
+    liveOdometerKm,
+    effectiveOilSpec,
+    effectiveOilCapacity,
+    effectiveSparkPlug,
+    effectiveTirePressure,
+  ]);
 
   const counts = useMemo(() => {
     let overdue = 0;
@@ -381,52 +454,171 @@ export default function MaintenanceScreen() {
     });
   }, [computedItems, statusFilter, categoryFilter]);
 
+  const openSpecsModal = () => {
+    setSpecOilInput(effectiveOilSpec);
+    setSpecOilCapInput(effectiveOilCapacity);
+    setSpecSparkInput(effectiveSparkPlug);
+    setSpecTireInput(effectiveTirePressure);
+    setSpecTankInput(
+      effectiveTankLiters > 0 ? String(effectiveTankLiters).replace('.', ',') : ''
+    );
+    setSpecGasKmLInput(
+      resolvedFuel.gasolineKmPerL > 0
+        ? String(resolvedFuel.gasolineKmPerL).replace('.', ',')
+        : ''
+    );
+    const defaultEth =
+      bikeSpec.ethanolKmPerL ??
+      Number((bikeSpec.gasolineKmPerL * 0.7).toFixed(1));
+    setSpecEthanolKmLInput(
+      resolvedFuel.ethanolKmPerL
+        ? String(resolvedFuel.ethanolKmPerL).replace('.', ',')
+        : defaultEth > 0
+        ? String(defaultEth).replace('.', ',')
+        : ''
+    );
+    setSpecsModalVisible(true);
+  };
+
+  const handleSaveSpecsModal = async () => {
+    const parseDecimal = (raw: string): number | null => {
+      const cleaned = raw.trim().replace(',', '.').replace(/[^\d.]/g, '');
+      if (!cleaned) return null;
+      const num = Number(cleaned);
+      return Number.isFinite(num) && num > 0 ? num : null;
+    };
+
+    const parsedTank = parseDecimal(specTankInput);
+    const parsedGasKmL = parseDecimal(specGasKmLInput);
+    const parsedEthKmL = parseDecimal(specEthanolKmLInput);
+
+    const trimmedOil = specOilInput.trim();
+    const trimmedOilCap = specOilCapInput.trim();
+    const trimmedSpark = specSparkInput.trim();
+    const trimmedTire = specTireInput.trim();
+
+    const nextCustomSpecs: CustomBikeSpecs = {
+      oilSpec:
+        !trimmedOil || trimmedOil === bikeSpec.oilSpec ? null : trimmedOil,
+      oilCapacity:
+        !trimmedOilCap || trimmedOilCap === bikeSpec.oilCapacity
+          ? null
+          : trimmedOilCap,
+      sparkPlugCode:
+        !trimmedSpark || trimmedSpark === bikeSpec.sparkPlugCode
+          ? null
+          : trimmedSpark,
+      tirePressure:
+        !trimmedTire || trimmedTire === bikeSpec.tirePressure
+          ? null
+          : trimmedTire,
+      tankLiters:
+        parsedTank === null || Math.abs(parsedTank - bikeSpec.tankLiters) < 0.01
+          ? null
+          : Number(parsedTank.toFixed(1)),
+    };
+
+    await updateMaintenanceData({
+      ...maintenanceData,
+      customSpecs: nextCustomSpecs,
+    });
+
+    if (bikeSpec.coolingType !== 'electric') {
+      const defaultGas = bikeSpec.gasolineKmPerL || 28;
+      const defaultEth =
+        bikeSpec.ethanolKmPerL ?? Number((defaultGas * 0.7).toFixed(1));
+
+      const nextGasPref =
+        parsedGasKmL === null || Math.abs(parsedGasKmL - defaultGas) < 0.01
+          ? null
+          : Number(parsedGasKmL.toFixed(1));
+      const nextEthPref = resolvedFuel.isFlex
+        ? parsedEthKmL === null || Math.abs(parsedEthKmL - defaultEth) < 0.01
+          ? null
+          : Number(parsedEthKmL.toFixed(1))
+        : fuelPrefs.ethanolKmPerL ?? null;
+
+      await updateFuelPrefs({
+        ...fuelPrefs,
+        gasolineKmPerL: nextGasPref,
+        ethanolKmPerL: nextEthPref,
+      });
+    }
+
+    setSpecsModalVisible(false);
+  };
+
   const openItemModal = (
     item: ComputedMaintenanceItem,
-    mode: 'edit' | 'log_now'
+    mode: 'log' | 'intervals'
   ) => {
     setEditingSpec(item.spec);
     setModalMode(mode);
 
-    if (mode === 'log_now') {
-      setLastKmInput(liveOdometerKm > 0 ? String(liveOdometerKm) : '');
+    if (mode === 'log') {
+      setLastKmInput(
+        liveOdometerKm > 0
+          ? String(liveOdometerKm)
+          : item.record.lastDoneKm != null
+          ? String(item.record.lastDoneKm)
+          : ''
+      );
       setLastDateInput(todayIso());
       setCostInput('');
       setNoteInput('');
     } else {
-      setLastKmInput(
-        item.record.lastDoneKm !== undefined && item.record.lastDoneKm !== null
-          ? String(item.record.lastDoneKm)
-          : liveOdometerKm > 0
-          ? String(liveOdometerKm)
+      setIntervalKmInput(
+        item.effectiveIntervalKm > 0 ? String(item.effectiveIntervalKm) : ''
+      );
+      setIntervalMonthsInput(
+        item.effectiveIntervalMonths > 0
+          ? String(item.effectiveIntervalMonths)
           : ''
       );
-      setLastDateInput(item.record.lastDoneDate || todayIso());
-      setCostInput('');
-      setNoteInput(item.record.notes || '');
     }
-
-    setIntervalKmInput(
-      item.effectiveIntervalKm > 0 ? String(item.effectiveIntervalKm) : ''
-    );
-    setIntervalMonthsInput(
-      item.effectiveIntervalMonths > 0 ? String(item.effectiveIntervalMonths) : ''
-    );
   };
 
   const handleSaveModal = async () => {
     if (!editingSpec) return;
     const prevRec = maintenanceData.items[editingSpec.key] ?? {};
 
+    if (modalMode === 'intervals') {
+      const parsedIntKm = intervalKmInput.trim()
+        ? Number(intervalKmInput.replace(/[^\d]/g, ''))
+        : 0;
+      const parsedIntMonths = intervalMonthsInput.trim()
+        ? Number(intervalMonthsInput.replace(/[^\d]/g, ''))
+        : 0;
+
+      const customIntervalKm =
+        parsedIntKm === editingSpec.defaultIntervalKm ? null : parsedIntKm;
+      const customIntervalMonths =
+        parsedIntMonths === editingSpec.defaultIntervalMonths
+          ? null
+          : parsedIntMonths;
+
+      const updatedRec: MaintenanceItemRecord = {
+        ...prevRec,
+        customIntervalKm,
+        customIntervalMonths,
+      };
+
+      await updateMaintenanceData({
+        ...maintenanceData,
+        items: {
+          ...maintenanceData.items,
+          [editingSpec.key]: updatedRec,
+        },
+      });
+
+      setEditingSpec(null);
+      return;
+    }
+
+    // Modo 'log': salva apenas o registro da troca/serviço e histórico
     const parsedLastKm = lastKmInput.trim()
       ? Number(lastKmInput.replace(/[^\d]/g, ''))
       : null;
-    const parsedIntKm = intervalKmInput.trim()
-      ? Number(intervalKmInput.replace(/[^\d]/g, ''))
-      : 0;
-    const parsedIntMonths = intervalMonthsInput.trim()
-      ? Number(intervalMonthsInput.replace(/[^\d]/g, ''))
-      : 0;
     const parsedCost = costInput.trim()
       ? Number(costInput.replace(',', '.').replace(/[^\d.]/g, ''))
       : null;
@@ -440,7 +632,6 @@ export default function MaintenanceScreen() {
 
     const nextHistory: MaintenanceHistoryEntry[] = [...(prevRec.history ?? [])];
     if (
-      modalMode === 'log_now' &&
       (parsedLastKm !== null || (parsedCost && parsedCost > 0)) &&
       lastDateInput.trim()
     ) {
@@ -450,32 +641,12 @@ export default function MaintenanceScreen() {
         cost: parsedCost && parsedCost > 0 ? parsedCost : null,
         note: noteInput.trim() || undefined,
       });
-    } else if (
-      modalMode === 'edit' &&
-      parsedCost &&
-      parsedCost > 0
-    ) {
-      nextHistory.unshift({
-        date: lastDateInput.trim() || todayIso(),
-        km: parsedLastKm ?? liveOdometerKm,
-        cost: parsedCost,
-        note: noteInput.trim() || undefined,
-      });
     }
-
-    const customIntervalKm =
-      parsedIntKm === editingSpec.defaultIntervalKm ? null : parsedIntKm;
-    const customIntervalMonths =
-      parsedIntMonths === editingSpec.defaultIntervalMonths
-        ? null
-        : parsedIntMonths;
 
     const updatedRec: MaintenanceItemRecord = {
       ...prevRec,
       lastDoneKm: parsedLastKm,
       lastDoneDate: lastDateInput.trim() || null,
-      customIntervalKm,
-      customIntervalMonths,
       notes: noteInput.trim() || prevRec.notes,
       history: nextHistory.slice(0, 20),
     };
@@ -585,14 +756,36 @@ export default function MaintenanceScreen() {
   };
 
   const estimatedRangeGas =
-    bikeSpec.tankLiters > 0 && resolvedFuel.gasolineKmPerL > 0
-      ? Math.round(bikeSpec.tankLiters * resolvedFuel.gasolineKmPerL)
+    effectiveTankLiters > 0 && resolvedFuel.gasolineKmPerL > 0
+      ? Math.round(effectiveTankLiters * resolvedFuel.gasolineKmPerL)
       : 0;
+
+  // Estados de diferença para botões individuais de reset na Ficha Técnica
+  const isSpecOilDiff = specOilInput.trim() !== bikeSpec.oilSpec;
+  const isSpecOilCapDiff = specOilCapInput.trim() !== bikeSpec.oilCapacity;
+  const isSpecSparkDiff = specSparkInput.trim() !== bikeSpec.sparkPlugCode;
+  const isSpecTireDiff = specTireInput.trim() !== bikeSpec.tirePressure;
+  const parsedTankLive = Number(
+    specTankInput.trim().replace(',', '.').replace(/[^\d.]/g, '') || 0
+  );
+  const isSpecTankDiff = Math.abs(parsedTankLive - bikeSpec.tankLiters) > 0.01;
+  const parsedGasLive = Number(
+    specGasKmLInput.trim().replace(',', '.').replace(/[^\d.]/g, '') || 0
+  );
+  const isSpecGasDiff =
+    Math.abs(parsedGasLive - bikeSpec.gasolineKmPerL) > 0.01;
+  const defaultEthRef =
+    bikeSpec.ethanolKmPerL ??
+    Number((bikeSpec.gasolineKmPerL * 0.7).toFixed(1));
+  const parsedEthLive = Number(
+    specEthanolKmLInput.trim().replace(',', '.').replace(/[^\d.]/g, '') || 0
+  );
+  const isSpecEthDiff = Math.abs(parsedEthLive - defaultEthRef) > 0.01;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.bg }]}>
       <ScrollView contentContainerStyle={styles.content}>
-        {/* Cabeçalho da Moto + Ficha do Manual */}
+        {/* Cabeçalho da Moto + Ficha Técnica (editável) */}
         <View
           style={[
             styles.bikeHeaderCard,
@@ -621,26 +814,22 @@ export default function MaintenanceScreen() {
                   style={[
                     styles.sourceBadge,
                     {
-                      backgroundColor:
-                        bikeSpec.source === 'manual'
-                          ? colors.accentSoft
-                          : 'rgba(245, 158, 11, 0.16)',
+                      backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
                     },
                   ]}
                 >
+                  <AlertTriangle size={10} color={colors.warning} />
                   <Text
                     style={{
                       fontSize: 10,
                       fontWeight: '800',
-                      color:
-                        bikeSpec.source === 'manual'
-                          ? colors.accent
-                          : colors.warning,
+                      color: colors.warning,
                     }}
                   >
-                    {bikeSpec.source === 'manual'
-                      ? 'Manual Oficial'
-                      : 'Estimado'}
+                    Requer verificação
                   </Text>
                 </View>
               </View>
@@ -658,6 +847,26 @@ export default function MaintenanceScreen() {
             </View>
           </View>
 
+          {/* Aviso obrigatório de conferência no manual */}
+          <View
+            style={[
+              styles.verifyBanner,
+              {
+                backgroundColor: 'rgba(245, 158, 11, 0.10)',
+                borderColor: 'rgba(245, 158, 11, 0.35)',
+              },
+            ]}
+          >
+            <AlertTriangle size={14} color={colors.warning} style={{ marginTop: 1 }} />
+            <Text style={[styles.verifyBannerText, { color: colors.textMuted }]}>
+              <Text style={{ fontWeight: '800', color: colors.warning }}>
+                Atenção:{' '}
+              </Text>
+              os valores abaixo são referências estimadas e requerem verificação no
+              manual do proprietário da sua moto. Você pode editar qualquer campo.
+            </Text>
+          </View>
+
           <Pressable
             onPress={() => setSpecsExpanded((v) => !v)}
             style={[
@@ -665,11 +874,29 @@ export default function MaintenanceScreen() {
               { backgroundColor: colors.inputBg, borderColor: colors.border },
             ]}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
               <BookOpen size={15} color={colors.accent} />
               <Text style={[styles.specsToggleText, { color: colors.text }]}>
-                Ficha Técnica & Consumo do Manual
+                Ficha Técnica & Consumo
               </Text>
+              {hasAnyCustomSpec && (
+                <View
+                  style={[
+                    styles.sourceBadge,
+                    { backgroundColor: colors.accentSoft },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 10,
+                      fontWeight: '800',
+                      color: colors.accent,
+                    }}
+                  >
+                    Editado
+                  </Text>
+                </View>
+              )}
             </View>
             {specsExpanded ? (
               <ChevronUp size={16} color={colors.textSubtle} />
@@ -693,7 +920,7 @@ export default function MaintenanceScreen() {
                       <Text style={{ fontWeight: '700', color: colors.text }}>
                         Óleo:{' '}
                       </Text>
-                      {bikeSpec.oilSpec} ({bikeSpec.oilCapacity})
+                      {effectiveOilSpec} ({effectiveOilCapacity})
                     </Text>
                   </View>
                   <View style={styles.specLine}>
@@ -702,7 +929,7 @@ export default function MaintenanceScreen() {
                       <Text style={{ fontWeight: '700', color: colors.text }}>
                         Vela:{' '}
                       </Text>
-                      {bikeSpec.sparkPlugCode}
+                      {effectiveSparkPlug}
                     </Text>
                   </View>
                 </>
@@ -713,7 +940,7 @@ export default function MaintenanceScreen() {
                   <Text style={{ fontWeight: '700', color: colors.text }}>
                     Calibragem:{' '}
                   </Text>
-                  {bikeSpec.tirePressure}
+                  {effectiveTirePressure}
                 </Text>
               </View>
               {bikeSpec.coolingType !== 'electric' && (
@@ -727,12 +954,29 @@ export default function MaintenanceScreen() {
                     {resolvedFuel.isFlex && resolvedFuel.ethanolKmPerL
                       ? ` • ${resolvedFuel.ethanolKmPerL} km/L (Etanol)`
                       : ''}
-                    {bikeSpec.tankLiters > 0
-                      ? ` • Tanque ${bikeSpec.tankLiters}L (~${estimatedRangeGas} km)`
+                    {effectiveTankLiters > 0
+                      ? ` • Tanque ${effectiveTankLiters}L (~${estimatedRangeGas} km)`
                       : ''}
                   </Text>
                 </View>
               )}
+
+              <Pressable
+                onPress={openSpecsModal}
+                style={[
+                  styles.editSpecsBtn,
+                  {
+                    backgroundColor: colors.accentSoft,
+                    borderColor: colors.accent,
+                  },
+                ]}
+              >
+                <Pencil size={14} color={colors.accent} />
+                <Text style={[styles.editSpecsBtnText, { color: colors.accent }]}>
+                  Editar Óleo, Vela, Calibragem e Consumo
+                </Text>
+              </Pressable>
+
               <View
                 style={[
                   styles.manualNoteBox,
@@ -1010,9 +1254,7 @@ export default function MaintenanceScreen() {
                           : 'Acompanhamento livre'}
                         {item.isCustomKm || item.isCustomMonths
                           ? ' • Personalizado'
-                          : item.spec.isEstimated
-                          ? ' • Referência'
-                          : ' • Manual'}
+                          : ' • Referência'}
                       </Text>
                     </View>
                     <View
@@ -1094,7 +1336,7 @@ export default function MaintenanceScreen() {
 
                   <View style={styles.itemActionsRow}>
                     <Pressable
-                      onPress={() => openItemModal(item, 'log_now')}
+                      onPress={() => openItemModal(item, 'log')}
                       style={[
                         styles.actionPrimaryBtn,
                         { backgroundColor: colors.accent },
@@ -1103,13 +1345,13 @@ export default function MaintenanceScreen() {
                       <CheckCircle2 size={14} color="#fff" />
                       <Text style={styles.actionPrimaryText}>
                         {item.urgency === 'untracked'
-                          ? 'Registrar Última Troca'
+                          ? 'Registrar Troca'
                           : 'Troquei Agora'}
                       </Text>
                     </Pressable>
 
                     <Pressable
-                      onPress={() => openItemModal(item, 'edit')}
+                      onPress={() => openItemModal(item, 'intervals')}
                       style={[
                         styles.actionSecondaryBtn,
                         {
@@ -1118,14 +1360,14 @@ export default function MaintenanceScreen() {
                         },
                       ]}
                     >
-                      <Pencil size={14} color={colors.accent} />
+                      <SlidersHorizontal size={14} color={colors.accent} />
                       <Text
                         style={[
                           styles.actionSecondaryText,
                           { color: colors.accent },
                         ]}
                       >
-                        Editar / Manual
+                        Intervalos
                       </Text>
                     </Pressable>
                   </View>
@@ -1136,7 +1378,7 @@ export default function MaintenanceScreen() {
         </View>
       </ScrollView>
 
-      {/* Modal de Edição, Reset Individual e Histórico */}
+      {/* Modal Separado: Registrar Troca (log) OU Configurar Intervalos (intervals) */}
       <Modal
         visible={editingSpec !== null}
         transparent
@@ -1158,9 +1400,9 @@ export default function MaintenanceScreen() {
                   {editingSpec?.title}
                 </Text>
                 <Text style={{ fontSize: 11, color: colors.textSubtle }}>
-                  {modalMode === 'log_now'
-                    ? 'Registrar nova manutenção realizada'
-                    : 'Editar último registro e intervalos deste item'}
+                  {modalMode === 'log'
+                    ? 'Registrar última troca / serviço realizado'
+                    : 'Definir de quanto em quanto KM ou tempo trocar'}
                 </Text>
               </View>
               <Pressable onPress={() => setEditingSpec(null)} hitSlop={8}>
@@ -1169,127 +1411,633 @@ export default function MaintenanceScreen() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false}>
-              {/* Bloco: Última Troca */}
-              <Text style={[styles.fieldSectionTitle, { color: colors.accent }]}>
-                Registro da Troca / Serviço
-              </Text>
+              {modalMode === 'log' ? (
+                <>
+                  {/* Bloco exclusivo: Última Troca */}
+                  <Text style={[styles.fieldSectionTitle, { color: colors.accent }]}>
+                    Registro da Troca / Serviço
+                  </Text>
 
-              <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
-                Quilometragem em que foi feito (km)
-              </Text>
-              <View style={styles.inlineFieldRow}>
-                <TextInput
-                  style={[
-                    styles.modalInput,
-                    {
-                      flex: 1,
-                      backgroundColor: colors.inputBg,
-                      borderColor: colors.border,
-                      color: colors.text,
-                    },
-                  ]}
-                  placeholder="Ex: 15000"
-                  placeholderTextColor={colors.textSubtle}
-                  keyboardType="numeric"
-                  value={lastKmInput}
-                  onChangeText={(t) => setLastKmInput(t.replace(/[^\d]/g, ''))}
-                />
-                {liveOdometerKm > 0 && (
+                  <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                    Quilometragem em que foi feito (km)
+                  </Text>
+                  <View style={styles.inlineFieldRow}>
+                    <TextInput
+                      style={[
+                        styles.modalInput,
+                        {
+                          flex: 1,
+                          backgroundColor: colors.inputBg,
+                          borderColor: colors.border,
+                          color: colors.text,
+                        },
+                      ]}
+                      placeholder="Ex: 15000"
+                      placeholderTextColor={colors.textSubtle}
+                      keyboardType="numeric"
+                      value={lastKmInput}
+                      onChangeText={(t) => setLastKmInput(t.replace(/[^\d]/g, ''))}
+                    />
+                    {liveOdometerKm > 0 && (
+                      <Pressable
+                        onPress={() => setLastKmInput(String(liveOdometerKm))}
+                        style={[
+                          styles.smallHelperBtn,
+                          {
+                            backgroundColor: colors.accentSoft,
+                            borderColor: colors.accent,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: colors.accent,
+                          }}
+                        >
+                          Usar {liveOdometerKm.toLocaleString('pt-BR')}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+
+                  <View style={{ marginBottom: 10 }}>
+                    <DatePickerField
+                      label="Data em que foi feito"
+                      value={lastDateInput}
+                      onChange={setLastDateInput}
+                    />
+                  </View>
+
+                  <View style={styles.twoCol}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                        Valor da peça / serviço (R$)
+                      </Text>
+                      <TextInput
+                        style={[
+                          styles.modalInput,
+                          {
+                            backgroundColor: colors.inputBg,
+                            borderColor: colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                        placeholder="Ex: 250,00"
+                        placeholderTextColor={colors.textSubtle}
+                        keyboardType="decimal-pad"
+                        value={costInput}
+                        onChangeText={setCostInput}
+                      />
+                    </View>
+                    <View style={{ flex: 1.4 }}>
+                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                        Marca / Observação
+                      </Text>
+                      <TextInput
+                        style={[
+                          styles.modalInput,
+                          {
+                            backgroundColor: colors.inputBg,
+                            borderColor: colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                        placeholder="Ex: Motul 5100, oficina..."
+                        placeholderTextColor={colors.textSubtle}
+                        value={noteInput}
+                        onChangeText={setNoteInput}
+                      />
+                    </View>
+                  </View>
+
                   <Pressable
-                    onPress={() => setLastKmInput(String(liveOdometerKm))}
+                    onPress={handleSaveModal}
                     style={[
-                      styles.smallHelperBtn,
+                      styles.modalSaveBtn,
+                      { backgroundColor: colors.accent },
+                    ]}
+                  >
+                    <Save size={16} color="#fff" />
+                    <Text style={styles.modalSaveText}>
+                      Confirmar Troca & Salvar
+                    </Text>
+                  </Pressable>
+
+                  {/* Histórico deste item */}
+                  {editingRecord?.history && editingRecord.history.length > 0 && (
+                    <View style={{ marginTop: 14 }}>
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                          marginBottom: 8,
+                        }}
+                      >
+                        <History size={15} color={colors.textSubtle} />
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '800',
+                            color: colors.textMuted,
+                          }}
+                        >
+                          Histórico registrado ({editingRecord.history.length})
+                        </Text>
+                      </View>
+                      {editingRecord.history.map((entry, idx) => (
+                        <View
+                          key={`hist-${idx}`}
+                          style={[
+                            styles.historyRow,
+                            {
+                              backgroundColor: colors.inputBg,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <View
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 8,
+                              }}
+                            >
+                              <Calendar size={12} color={colors.accent} />
+                              <Text
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: '700',
+                                  color: colors.text,
+                                }}
+                              >
+                                {formatBrDate(entry.date)} •{' '}
+                                {entry.km.toLocaleString('pt-BR')} km
+                              </Text>
+                              {entry.cost && entry.cost > 0 ? (
+                                <Text
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: '700',
+                                    color: colors.accent,
+                                  }}
+                                >
+                                  {formatCurrencyBr(entry.cost)}
+                                </Text>
+                              ) : null}
+                            </View>
+                            {entry.note ? (
+                              <Text
+                                style={{
+                                  fontSize: 11,
+                                  color: colors.textSubtle,
+                                  marginTop: 2,
+                                }}
+                              >
+                                {entry.note}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Pressable
+                            onPress={() => handleDeleteHistoryEntry(idx)}
+                            hitSlop={8}
+                          >
+                            <Trash2 size={14} color={colors.danger} />
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* Bloco exclusivo: Intervalos de troca (KM e Tempo) */}
+                  <View
+                    style={[
+                      styles.verifyBanner,
                       {
-                        backgroundColor: colors.accentSoft,
-                        borderColor: colors.accent,
+                        marginTop: 0,
+                        marginBottom: 12,
+                        backgroundColor: 'rgba(245, 158, 11, 0.10)',
+                        borderColor: 'rgba(245, 158, 11, 0.35)',
                       },
                     ]}
                   >
+                    <AlertTriangle
+                      size={13}
+                      color={colors.warning}
+                      style={{ marginTop: 1 }}
+                    />
                     <Text
-                      style={{
-                        fontSize: 11,
-                        fontWeight: '700',
-                        color: colors.accent,
-                      }}
+                      style={[styles.verifyBannerText, { color: colors.textMuted }]}
                     >
-                      Usar {liveOdometerKm.toLocaleString('pt-BR')}
+                      Os intervalos abaixo são referências estimadas. Confira no
+                      manual da sua moto e ajuste conforme seu uso.
                     </Text>
+                  </View>
+
+                  <Text style={[styles.fieldSectionTitle, { color: colors.accent }]}>
+                    Frequência de Troca (Reset individual por campo)
+                  </Text>
+
+                  {/* Campo Intervalo KM + Reset exclusivo deste campo */}
+                  <View style={styles.intervalFieldWrap}>
+                    <View style={styles.intervalLabelRow}>
+                      <Text
+                        style={[
+                          styles.fieldLabel,
+                          { color: colors.textMuted, marginBottom: 0 },
+                        ]}
+                      >
+                        Trocar a cada (KM)
+                      </Text>
+                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                        Referência:{' '}
+                        {editingSpec && editingSpec.defaultIntervalKm > 0
+                          ? `${editingSpec.defaultIntervalKm.toLocaleString('pt-BR')} km`
+                          : 'Sem limite de KM'}
+                      </Text>
+                    </View>
+                    <View style={styles.inlineFieldRow}>
+                      <TextInput
+                        style={[
+                          styles.modalInput,
+                          {
+                            flex: 1,
+                            marginBottom: 0,
+                            backgroundColor: colors.inputBg,
+                            borderColor: isKmFieldDifferent
+                              ? colors.warning
+                              : colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                        placeholder="0 = desativado"
+                        placeholderTextColor={colors.textSubtle}
+                        keyboardType="numeric"
+                        value={intervalKmInput}
+                        onChangeText={(t) =>
+                          setIntervalKmInput(t.replace(/[^\d]/g, ''))
+                        }
+                      />
+                      <Pressable
+                        onPress={handleResetIntervalKm}
+                        disabled={!isKmFieldDifferent}
+                        style={[
+                          styles.resetFieldBtn,
+                          {
+                            backgroundColor: isKmFieldDifferent
+                              ? colors.accentSoft
+                              : colors.inputBg,
+                            borderColor: isKmFieldDifferent
+                              ? colors.accent
+                              : colors.border,
+                            opacity: isKmFieldDifferent ? 1 : 0.45,
+                          },
+                        ]}
+                      >
+                        <RotateCcw size={13} color={colors.accent} />
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: colors.accent,
+                          }}
+                        >
+                          Resetar KM
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  {/* Campo Intervalo Tempo (meses) + Reset exclusivo deste campo */}
+                  <View style={styles.intervalFieldWrap}>
+                    <View style={styles.intervalLabelRow}>
+                      <Text
+                        style={[
+                          styles.fieldLabel,
+                          { color: colors.textMuted, marginBottom: 0 },
+                        ]}
+                      >
+                        Ou a cada (meses)
+                      </Text>
+                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                        Referência:{' '}
+                        {editingSpec && editingSpec.defaultIntervalMonths > 0
+                          ? `${editingSpec.defaultIntervalMonths} ${
+                              editingSpec.defaultIntervalMonths === 1
+                                ? 'mês'
+                                : 'meses'
+                            }`
+                          : 'Sem limite de tempo'}
+                      </Text>
+                    </View>
+                    <View style={styles.inlineFieldRow}>
+                      <TextInput
+                        style={[
+                          styles.modalInput,
+                          {
+                            flex: 1,
+                            marginBottom: 0,
+                            backgroundColor: colors.inputBg,
+                            borderColor: isMonthsFieldDifferent
+                              ? colors.warning
+                              : colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                        placeholder="0 = desativado"
+                        placeholderTextColor={colors.textSubtle}
+                        keyboardType="numeric"
+                        value={intervalMonthsInput}
+                        onChangeText={(t) =>
+                          setIntervalMonthsInput(t.replace(/[^\d]/g, ''))
+                        }
+                      />
+                      <Pressable
+                        onPress={handleResetIntervalMonths}
+                        disabled={!isMonthsFieldDifferent}
+                        style={[
+                          styles.resetFieldBtn,
+                          {
+                            backgroundColor: isMonthsFieldDifferent
+                              ? colors.accentSoft
+                              : colors.inputBg,
+                            borderColor: isMonthsFieldDifferent
+                              ? colors.accent
+                              : colors.border,
+                            opacity: isMonthsFieldDifferent ? 1 : 0.45,
+                          },
+                        ]}
+                      >
+                        <RotateCcw size={13} color={colors.accent} />
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '700',
+                            color: colors.accent,
+                          }}
+                        >
+                          Resetar Tempo
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  <Pressable
+                    onPress={handleSaveModal}
+                    style={[
+                      styles.modalSaveBtn,
+                      { backgroundColor: colors.accent },
+                    ]}
+                  >
+                    <Save size={16} color="#fff" />
+                    <Text style={styles.modalSaveText}>Salvar Intervalos</Text>
                   </Pressable>
-                )}
-              </View>
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
-              <View style={{ marginBottom: 10 }}>
-                <DatePickerField
-                  label="Data em que foi feito"
-                  value={lastDateInput}
-                  onChange={setLastDateInput}
-                />
+      {/* Modal de Edição da Ficha Técnica & Consumo (Óleo, Vela, Calibragem, Consumo, Tanque) */}
+      <Modal
+        visible={specsModalVisible}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="slide"
+        onRequestClose={() => setSpecsModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>
+                  Editar Ficha Técnica & Consumo
+                </Text>
+                <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                  Personalize com os dados do manual da sua moto
+                </Text>
               </View>
+              <Pressable onPress={() => setSpecsModalVisible(false)} hitSlop={8}>
+                <X size={20} color={colors.textSubtle} />
+              </Pressable>
+            </View>
 
-              <View style={styles.twoCol}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
-                    Valor da peça / serviço (R$)
-                  </Text>
-                  <TextInput
-                    style={[
-                      styles.modalInput,
-                      {
-                        backgroundColor: colors.inputBg,
-                        borderColor: colors.border,
-                        color: colors.text,
-                      },
-                    ]}
-                    placeholder="Ex: 250,00"
-                    placeholderTextColor={colors.textSubtle}
-                    keyboardType="decimal-pad"
-                    value={costInput}
-                    onChangeText={setCostInput}
-                  />
-                </View>
-                <View style={{ flex: 1.4 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
-                    Marca / Observação
-                  </Text>
-                  <TextInput
-                    style={[
-                      styles.modalInput,
-                      {
-                        backgroundColor: colors.inputBg,
-                        borderColor: colors.border,
-                        color: colors.text,
-                      },
-                    ]}
-                    placeholder="Ex: Motul 5100, oficina..."
-                    placeholderTextColor={colors.textSubtle}
-                    value={noteInput}
-                    onChangeText={setNoteInput}
-                  />
-                </View>
-              </View>
-
-              {/* Bloco: Intervalos editáveis com Reset individual por campo */}
+            <ScrollView showsVerticalScrollIndicator={false}>
               <View
                 style={[
-                  styles.divider,
-                  { backgroundColor: colors.border },
+                  styles.verifyBanner,
+                  {
+                    marginTop: 0,
+                    marginBottom: 12,
+                    backgroundColor: 'rgba(245, 158, 11, 0.10)',
+                    borderColor: 'rgba(245, 158, 11, 0.35)',
+                  },
                 ]}
-              />
-              <Text style={[styles.fieldSectionTitle, { color: colors.accent }]}>
-                Intervalo de Troca (Reset individual por campo)
-              </Text>
+              >
+                <AlertTriangle
+                  size={13}
+                  color={colors.warning}
+                  style={{ marginTop: 1 }}
+                />
+                <Text
+                  style={[styles.verifyBannerText, { color: colors.textMuted }]}
+                >
+                  Confirme os valores no manual do proprietário. Alterar o consumo
+                  aqui também atualiza o cálculo de combustível das viagens.
+                </Text>
+              </View>
 
-              {/* Campo Intervalo KM + Reset exclusivo deste campo */}
+              {bikeSpec.coolingType !== 'electric' && (
+                <>
+                  {/* Óleo: Especificação */}
+                  <View style={styles.intervalFieldWrap}>
+                    <View style={styles.intervalLabelRow}>
+                      <Text
+                        style={[
+                          styles.fieldLabel,
+                          { color: colors.textMuted, marginBottom: 0 },
+                        ]}
+                      >
+                        Óleo do Motor (Viscosidade / Norma)
+                      </Text>
+                    </View>
+                    <View style={styles.inlineFieldRow}>
+                      <TextInput
+                        style={[
+                          styles.modalInput,
+                          {
+                            flex: 1,
+                            marginBottom: 0,
+                            backgroundColor: colors.inputBg,
+                            borderColor: isSpecOilDiff
+                              ? colors.warning
+                              : colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                        placeholder={bikeSpec.oilSpec}
+                        placeholderTextColor={colors.textSubtle}
+                        value={specOilInput}
+                        onChangeText={setSpecOilInput}
+                      />
+                      <Pressable
+                        onPress={() => setSpecOilInput(bikeSpec.oilSpec)}
+                        disabled={!isSpecOilDiff}
+                        style={[
+                          styles.resetFieldBtn,
+                          {
+                            backgroundColor: isSpecOilDiff
+                              ? colors.accentSoft
+                              : colors.inputBg,
+                            borderColor: isSpecOilDiff
+                              ? colors.accent
+                              : colors.border,
+                            opacity: isSpecOilDiff ? 1 : 0.45,
+                          },
+                        ]}
+                      >
+                        <RotateCcw size={13} color={colors.accent} />
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  {/* Óleo: Capacidade */}
+                  <View style={styles.intervalFieldWrap}>
+                    <View style={styles.intervalLabelRow}>
+                      <Text
+                        style={[
+                          styles.fieldLabel,
+                          { color: colors.textMuted, marginBottom: 0 },
+                        ]}
+                      >
+                        Capacidade de Óleo
+                      </Text>
+                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                        Ref: {bikeSpec.oilCapacity}
+                      </Text>
+                    </View>
+                    <View style={styles.inlineFieldRow}>
+                      <TextInput
+                        style={[
+                          styles.modalInput,
+                          {
+                            flex: 1,
+                            marginBottom: 0,
+                            backgroundColor: colors.inputBg,
+                            borderColor: isSpecOilCapDiff
+                              ? colors.warning
+                              : colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                        placeholder="Ex: 1,8 L s/ filtro / 2,1 L c/ filtro"
+                        placeholderTextColor={colors.textSubtle}
+                        value={specOilCapInput}
+                        onChangeText={setSpecOilCapInput}
+                      />
+                      <Pressable
+                        onPress={() => setSpecOilCapInput(bikeSpec.oilCapacity)}
+                        disabled={!isSpecOilCapDiff}
+                        style={[
+                          styles.resetFieldBtn,
+                          {
+                            backgroundColor: isSpecOilCapDiff
+                              ? colors.accentSoft
+                              : colors.inputBg,
+                            borderColor: isSpecOilCapDiff
+                              ? colors.accent
+                              : colors.border,
+                            opacity: isSpecOilCapDiff ? 1 : 0.45,
+                          },
+                        ]}
+                      >
+                        <RotateCcw size={13} color={colors.accent} />
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  {/* Vela de Ignição */}
+                  <View style={styles.intervalFieldWrap}>
+                    <View style={styles.intervalLabelRow}>
+                      <Text
+                        style={[
+                          styles.fieldLabel,
+                          { color: colors.textMuted, marginBottom: 0 },
+                        ]}
+                      >
+                        Vela de Ignição
+                      </Text>
+                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                        Ref: {bikeSpec.sparkPlugCode}
+                      </Text>
+                    </View>
+                    <View style={styles.inlineFieldRow}>
+                      <TextInput
+                        style={[
+                          styles.modalInput,
+                          {
+                            flex: 1,
+                            marginBottom: 0,
+                            backgroundColor: colors.inputBg,
+                            borderColor: isSpecSparkDiff
+                              ? colors.warning
+                              : colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                        placeholder="Ex: NGK CR8E"
+                        placeholderTextColor={colors.textSubtle}
+                        value={specSparkInput}
+                        onChangeText={setSpecSparkInput}
+                      />
+                      <Pressable
+                        onPress={() => setSpecSparkInput(bikeSpec.sparkPlugCode)}
+                        disabled={!isSpecSparkDiff}
+                        style={[
+                          styles.resetFieldBtn,
+                          {
+                            backgroundColor: isSpecSparkDiff
+                              ? colors.accentSoft
+                              : colors.inputBg,
+                            borderColor: isSpecSparkDiff
+                              ? colors.accent
+                              : colors.border,
+                            opacity: isSpecSparkDiff ? 1 : 0.45,
+                          },
+                        ]}
+                      >
+                        <RotateCcw size={13} color={colors.accent} />
+                      </Pressable>
+                    </View>
+                  </View>
+                </>
+              )}
+
+              {/* Calibragem dos Pneus */}
               <View style={styles.intervalFieldWrap}>
                 <View style={styles.intervalLabelRow}>
-                  <Text style={[styles.fieldLabel, { color: colors.textMuted, marginBottom: 0 }]}>
-                    Trocar a cada (KM)
+                  <Text
+                    style={[
+                      styles.fieldLabel,
+                      { color: colors.textMuted, marginBottom: 0 },
+                    ]}
+                  >
+                    Calibragem dos Pneus
                   </Text>
                   <Text style={{ fontSize: 11, color: colors.textSubtle }}>
-                    Manual:{' '}
-                    {editingSpec && editingSpec.defaultIntervalKm > 0
-                      ? `${editingSpec.defaultIntervalKm.toLocaleString('pt-BR')} km`
-                      : 'Sem limite de KM'}
+                    Ref: {bikeSpec.tirePressure}
                   </Text>
                 </View>
                 <View style={styles.inlineFieldRow}>
@@ -1300,220 +2048,234 @@ export default function MaintenanceScreen() {
                         flex: 1,
                         marginBottom: 0,
                         backgroundColor: colors.inputBg,
-                        borderColor: isKmFieldDifferent
+                        borderColor: isSpecTireDiff
                           ? colors.warning
                           : colors.border,
                         color: colors.text,
                       },
                     ]}
-                    placeholder="0 = desativado"
+                    placeholder="Ex: 29 PSI (D) / 36 PSI (T)"
                     placeholderTextColor={colors.textSubtle}
-                    keyboardType="numeric"
-                    value={intervalKmInput}
-                    onChangeText={(t) =>
-                      setIntervalKmInput(t.replace(/[^\d]/g, ''))
-                    }
+                    value={specTireInput}
+                    onChangeText={setSpecTireInput}
                   />
                   <Pressable
-                    onPress={handleResetIntervalKm}
-                    disabled={!isKmFieldDifferent}
+                    onPress={() => setSpecTireInput(bikeSpec.tirePressure)}
+                    disabled={!isSpecTireDiff}
                     style={[
                       styles.resetFieldBtn,
                       {
-                        backgroundColor: isKmFieldDifferent
+                        backgroundColor: isSpecTireDiff
                           ? colors.accentSoft
                           : colors.inputBg,
-                        borderColor: isKmFieldDifferent
+                        borderColor: isSpecTireDiff
                           ? colors.accent
                           : colors.border,
-                        opacity: isKmFieldDifferent ? 1 : 0.45,
+                        opacity: isSpecTireDiff ? 1 : 0.45,
                       },
                     ]}
                   >
                     <RotateCcw size={13} color={colors.accent} />
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        fontWeight: '700',
-                        color: colors.accent,
-                      }}
-                    >
-                      Resetar KM
-                    </Text>
                   </Pressable>
                 </View>
               </View>
 
-              {/* Campo Intervalo Tempo (meses) + Reset exclusivo deste campo */}
-              <View style={styles.intervalFieldWrap}>
-                <View style={styles.intervalLabelRow}>
-                  <Text style={[styles.fieldLabel, { color: colors.textMuted, marginBottom: 0 }]}>
-                    Ou a cada (meses)
-                  </Text>
-                  <Text style={{ fontSize: 11, color: colors.textSubtle }}>
-                    Manual:{' '}
-                    {editingSpec && editingSpec.defaultIntervalMonths > 0
-                      ? `${editingSpec.defaultIntervalMonths} ${
-                          editingSpec.defaultIntervalMonths === 1
-                            ? 'mês'
-                            : 'meses'
-                        }`
-                      : 'Sem limite de tempo'}
-                  </Text>
-                </View>
-                <View style={styles.inlineFieldRow}>
-                  <TextInput
-                    style={[
-                      styles.modalInput,
-                      {
-                        flex: 1,
-                        marginBottom: 0,
-                        backgroundColor: colors.inputBg,
-                        borderColor: isMonthsFieldDifferent
-                          ? colors.warning
-                          : colors.border,
-                        color: colors.text,
-                      },
-                    ]}
-                    placeholder="0 = desativado"
-                    placeholderTextColor={colors.textSubtle}
-                    keyboardType="numeric"
-                    value={intervalMonthsInput}
-                    onChangeText={(t) =>
-                      setIntervalMonthsInput(t.replace(/[^\d]/g, ''))
-                    }
-                  />
-                  <Pressable
-                    onPress={handleResetIntervalMonths}
-                    disabled={!isMonthsFieldDifferent}
-                    style={[
-                      styles.resetFieldBtn,
-                      {
-                        backgroundColor: isMonthsFieldDifferent
-                          ? colors.accentSoft
-                          : colors.inputBg,
-                        borderColor: isMonthsFieldDifferent
-                          ? colors.accent
-                          : colors.border,
-                        opacity: isMonthsFieldDifferent ? 1 : 0.45,
-                      },
-                    ]}
-                  >
-                    <RotateCcw size={13} color={colors.accent} />
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        fontWeight: '700',
-                        color: colors.accent,
-                      }}
-                    >
-                      Resetar Tempo
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
+              {bikeSpec.coolingType !== 'electric' && (
+                <>
+                  {/* Consumo Gasolina */}
+                  <View style={styles.intervalFieldWrap}>
+                    <View style={styles.intervalLabelRow}>
+                      <Text
+                        style={[
+                          styles.fieldLabel,
+                          { color: colors.textMuted, marginBottom: 0 },
+                        ]}
+                      >
+                        Consumo Gasolina (km/L)
+                      </Text>
+                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                        Ref: {bikeSpec.gasolineKmPerL} km/L
+                      </Text>
+                    </View>
+                    <View style={styles.inlineFieldRow}>
+                      <TextInput
+                        style={[
+                          styles.modalInput,
+                          {
+                            flex: 1,
+                            marginBottom: 0,
+                            backgroundColor: colors.inputBg,
+                            borderColor: isSpecGasDiff
+                              ? colors.warning
+                              : colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                        placeholder="Ex: 23,5"
+                        placeholderTextColor={colors.textSubtle}
+                        keyboardType="decimal-pad"
+                        value={specGasKmLInput}
+                        onChangeText={setSpecGasKmLInput}
+                      />
+                      <Pressable
+                        onPress={() =>
+                          setSpecGasKmLInput(
+                            String(bikeSpec.gasolineKmPerL).replace('.', ',')
+                          )
+                        }
+                        disabled={!isSpecGasDiff}
+                        style={[
+                          styles.resetFieldBtn,
+                          {
+                            backgroundColor: isSpecGasDiff
+                              ? colors.accentSoft
+                              : colors.inputBg,
+                            borderColor: isSpecGasDiff
+                              ? colors.accent
+                              : colors.border,
+                            opacity: isSpecGasDiff ? 1 : 0.45,
+                          },
+                        ]}
+                      >
+                        <RotateCcw size={13} color={colors.accent} />
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  {/* Consumo Etanol (apenas Flex) */}
+                  {resolvedFuel.isFlex && (
+                    <View style={styles.intervalFieldWrap}>
+                      <View style={styles.intervalLabelRow}>
+                        <Text
+                          style={[
+                            styles.fieldLabel,
+                            { color: colors.textMuted, marginBottom: 0 },
+                          ]}
+                        >
+                          Consumo Etanol (km/L)
+                        </Text>
+                        <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                          Ref: {defaultEthRef} km/L
+                        </Text>
+                      </View>
+                      <View style={styles.inlineFieldRow}>
+                        <TextInput
+                          style={[
+                            styles.modalInput,
+                            {
+                              flex: 1,
+                              marginBottom: 0,
+                              backgroundColor: colors.inputBg,
+                              borderColor: isSpecEthDiff
+                                ? colors.warning
+                                : colors.border,
+                              color: colors.text,
+                            },
+                          ]}
+                          placeholder="Ex: 18,5"
+                          placeholderTextColor={colors.textSubtle}
+                          keyboardType="decimal-pad"
+                          value={specEthanolKmLInput}
+                          onChangeText={setSpecEthanolKmLInput}
+                        />
+                        <Pressable
+                          onPress={() =>
+                            setSpecEthanolKmLInput(
+                              String(defaultEthRef).replace('.', ',')
+                            )
+                          }
+                          disabled={!isSpecEthDiff}
+                          style={[
+                            styles.resetFieldBtn,
+                            {
+                              backgroundColor: isSpecEthDiff
+                                ? colors.accentSoft
+                                : colors.inputBg,
+                              borderColor: isSpecEthDiff
+                                ? colors.accent
+                                : colors.border,
+                              opacity: isSpecEthDiff ? 1 : 0.45,
+                            },
+                          ]}
+                        >
+                          <RotateCcw size={13} color={colors.accent} />
+                        </Pressable>
+                      </View>
+                    </View>
+                  )}
+
+                  {/* Capacidade do Tanque */}
+                  <View style={styles.intervalFieldWrap}>
+                    <View style={styles.intervalLabelRow}>
+                      <Text
+                        style={[
+                          styles.fieldLabel,
+                          { color: colors.textMuted, marginBottom: 0 },
+                        ]}
+                      >
+                        Capacidade do Tanque (Litros)
+                      </Text>
+                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                        Ref: {bikeSpec.tankLiters} L
+                      </Text>
+                    </View>
+                    <View style={styles.inlineFieldRow}>
+                      <TextInput
+                        style={[
+                          styles.modalInput,
+                          {
+                            flex: 1,
+                            marginBottom: 0,
+                            backgroundColor: colors.inputBg,
+                            borderColor: isSpecTankDiff
+                              ? colors.warning
+                              : colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                        placeholder="Ex: 15,0"
+                        placeholderTextColor={colors.textSubtle}
+                        keyboardType="decimal-pad"
+                        value={specTankInput}
+                        onChangeText={setSpecTankInput}
+                      />
+                      <Pressable
+                        onPress={() =>
+                          setSpecTankInput(
+                            String(bikeSpec.tankLiters).replace('.', ',')
+                          )
+                        }
+                        disabled={!isSpecTankDiff}
+                        style={[
+                          styles.resetFieldBtn,
+                          {
+                            backgroundColor: isSpecTankDiff
+                              ? colors.accentSoft
+                              : colors.inputBg,
+                            borderColor: isSpecTankDiff
+                              ? colors.accent
+                              : colors.border,
+                            opacity: isSpecTankDiff ? 1 : 0.45,
+                          },
+                        ]}
+                      >
+                        <RotateCcw size={13} color={colors.accent} />
+                      </Pressable>
+                    </View>
+                  </View>
+                </>
+              )}
 
               <Pressable
-                onPress={handleSaveModal}
+                onPress={handleSaveSpecsModal}
                 style={[
                   styles.modalSaveBtn,
                   { backgroundColor: colors.accent },
                 ]}
               >
                 <Save size={16} color="#fff" />
-                <Text style={styles.modalSaveText}>
-                  {modalMode === 'log_now'
-                    ? 'Confirmar Troca & Salvar'
-                    : 'Salvar Alterações'}
-                </Text>
+                <Text style={styles.modalSaveText}>Salvar Ficha & Consumo</Text>
               </Pressable>
-
-              {/* Histórico deste item */}
-              {editingRecord?.history && editingRecord.history.length > 0 && (
-                <View style={{ marginTop: 14 }}>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 6,
-                      marginBottom: 8,
-                    }}
-                  >
-                    <History size={15} color={colors.textSubtle} />
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '800',
-                        color: colors.textMuted,
-                      }}
-                    >
-                      Histórico registrado ({editingRecord.history.length})
-                    </Text>
-                  </View>
-                  {editingRecord.history.map((entry, idx) => (
-                    <View
-                      key={`hist-${idx}`}
-                      style={[
-                        styles.historyRow,
-                        {
-                          backgroundColor: colors.inputBg,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <View
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 8,
-                          }}
-                        >
-                          <Calendar size={12} color={colors.accent} />
-                          <Text
-                            style={{
-                              fontSize: 12,
-                              fontWeight: '700',
-                              color: colors.text,
-                            }}
-                          >
-                            {formatBrDate(entry.date)} •{' '}
-                            {entry.km.toLocaleString('pt-BR')} km
-                          </Text>
-                          {entry.cost && entry.cost > 0 ? (
-                            <Text
-                              style={{
-                                fontSize: 11,
-                                fontWeight: '700',
-                                color: colors.accent,
-                              }}
-                            >
-                              {formatCurrencyBr(entry.cost)}
-                            </Text>
-                          ) : null}
-                        </View>
-                        {entry.note ? (
-                          <Text
-                            style={{
-                              fontSize: 11,
-                              color: colors.textSubtle,
-                              marginTop: 2,
-                            }}
-                          >
-                            {entry.note}
-                          </Text>
-                        ) : null}
-                      </View>
-                      <Pressable
-                        onPress={() => handleDeleteHistoryEntry(idx)}
-                        hitSlop={8}
-                      >
-                        <Trash2 size={14} color={colors.danger} />
-                      </Pressable>
-                    </View>
-                  ))}
-                </View>
-              )}
             </ScrollView>
           </View>
         </View>
@@ -1549,6 +2311,36 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
+  },
+  verifyBanner: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  verifyBannerText: {
+    flex: 1,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  editSpecsBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  editSpecsBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   specsToggleBtn: {
     marginTop: 12,

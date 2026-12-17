@@ -74,10 +74,19 @@ export interface MaintenanceItemRecord {
   history?: MaintenanceHistoryEntry[];
 }
 
+export interface CustomBikeSpecs {
+  oilSpec?: string | null;
+  oilCapacity?: string | null;
+  sparkPlugCode?: string | null;
+  tirePressure?: string | null;
+  tankLiters?: number | null;
+}
+
 export interface BikeMaintenanceData {
   currentOdometerKm: number;
   updatedAt?: string;
   items: Record<string, MaintenanceItemRecord>;
+  customSpecs?: CustomBikeSpecs | null;
 }
 
 export type ImageAsset = string | number;

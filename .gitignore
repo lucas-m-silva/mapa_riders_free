@@ -14,6 +14,8 @@ keystore.properties
 *.orig.*
 *.apk
 *.aab
+*.zip
+~$*
 play_store_kit/BACKUP_CHAVE_SEGURA_NAO_COMPARTILHAR/
 android/
 ios/

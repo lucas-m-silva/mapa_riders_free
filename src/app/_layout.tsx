@@ -6,6 +6,7 @@ import {
   Alert,
   AppState,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -51,7 +52,7 @@ function RootNavigator() {
   const lastVersionCheckRef = useRef<number>(0);
 
   const checkAppVersion = async (forceCheck = false) => {
-    if (!isSupabaseConfigured) return;
+    if (Platform.OS === 'web' || !isSupabaseConfigured) return;
     const now = Date.now();
     if (!forceCheck && now - lastVersionCheckRef.current < 5000) return;
     lastVersionCheckRef.current = now;

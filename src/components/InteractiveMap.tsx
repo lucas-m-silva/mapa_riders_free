@@ -281,9 +281,27 @@ export function InteractiveMap({
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const originCoords = ${originJson};
-    const map = L.map('map', { zoomControl: true }).setView(originCoords, 6);
-    const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OSM' });
-    const sat = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { attribution: '© Google' });
+    const singleWorldBounds = L.latLngBounds([-85, -180], [85, 180]);
+    const map = L.map('map', {
+      zoomControl: true,
+      minZoom: 4,
+      maxZoom: 19,
+      worldCopyJump: false,
+      maxBounds: singleWorldBounds,
+      maxBoundsViscosity: 1.0,
+    }).setView(originCoords, 6);
+    const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OSM',
+      noWrap: true,
+      bounds: singleWorldBounds,
+      maxZoom: 19,
+    });
+    const sat = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+      attribution: '© Google',
+      noWrap: true,
+      bounds: singleWorldBounds,
+      maxZoom: 19,
+    });
     osm.addTo(map);
 
     function setBase(type) {
