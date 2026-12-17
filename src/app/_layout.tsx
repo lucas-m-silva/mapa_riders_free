@@ -1,6 +1,6 @@
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -48,9 +48,13 @@ function RootNavigator() {
     downloadUrl: string;
     message?: string;
   } | null>(null);
+  const lastVersionCheckRef = useRef<number>(0);
 
-  const checkAppVersion = async () => {
+  const checkAppVersion = async (forceCheck = false) => {
     if (!isSupabaseConfigured) return;
+    const now = Date.now();
+    if (!forceCheck && now - lastVersionCheckRef.current < 5000) return;
+    lastVersionCheckRef.current = now;
     try {
       const { data } = await supabase
         .from('app_config')
@@ -63,13 +67,21 @@ function RootNavigator() {
         Boolean(data?.download_url?.trim()) &&
         isVersionOutdated(APP_VERSION, data.min_version)
       ) {
-        setForceUpdate({
+        const nextUpdate = {
           latestVersion: data.latest_version || data.min_version,
           downloadUrl: data.download_url.trim(),
           message: data.update_message || undefined,
-        });
+        };
+        setForceUpdate((prev) =>
+          prev &&
+          prev.latestVersion === nextUpdate.latestVersion &&
+          prev.downloadUrl === nextUpdate.downloadUrl &&
+          prev.message === nextUpdate.message
+            ? prev
+            : nextUpdate
+        );
       } else {
-        setForceUpdate(null);
+        setForceUpdate((prev) => (prev === null ? prev : null));
       }
     } catch {
       // ignora se a tabela ainda não foi criada no Supabase
@@ -77,15 +89,15 @@ function RootNavigator() {
   };
 
   useEffect(() => {
-    checkAppVersion();
+    checkAppVersion(true);
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') checkAppVersion();
+      if (state === 'active') checkAppVersion(false);
     });
     return () => sub.remove();
   }, []);
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || forceUpdate || isDeviceBlocked) return;
     const inAuthGroup = segments[0] === 'login' || segments[0] === 'auth';
 
     if (!isAuthenticated && !inAuthGroup) {
@@ -93,7 +105,7 @@ function RootNavigator() {
     } else if (isAuthenticated && segments[0] === 'login') {
       router.replace('/(tabs)');
     }
-  }, [isAuthenticated, isLoading, segments]);
+  }, [isAuthenticated, isLoading, forceUpdate, isDeviceBlocked, segments]);
 
   const handleSavePhone = async () => {
     if (!phoneInput.trim() || phoneInput.trim().length < 8) {
@@ -116,25 +128,49 @@ function RootNavigator() {
     }
   };
 
-  if (isLoading) {
-    return (
-      <View style={{ flex: 1, backgroundColor: colors.bg }}>
-        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-        <View
-          style={{
-            paddingHorizontal: 14,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            borderBottomWidth: 1,
-            borderBottomColor: colors.border,
-            backgroundColor: colors.tabBar,
-            paddingTop: insets.top,
-            height: 58 + insets.top,
-          }}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <View
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+      {/* Mantém o Stack sempre montado para evitar loops de redirecionamento e piscadas no Android 12/MIUI */}
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="login" />
+        <Stack.Screen name="(tabs)" />
+      </Stack>
+
+      {/* Overlay estável de carregamento inicial (sem desmontar o navegador) */}
+      {isLoading && !forceUpdate && (
+        <View style={[styles.fullOverlay, { backgroundColor: colors.bg }]}>
+          <View
+            style={{
+              paddingHorizontal: 14,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderBottomWidth: 1,
+              borderBottomColor: colors.border,
+              backgroundColor: colors.tabBar,
+              paddingTop: insets.top,
+              height: 58 + insets.top,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View
+                style={{
+                  padding: 8,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  backgroundColor: colors.card,
+                }}
+              >
+                <Menu size={20} color={colors.text} />
+              </View>
+              <Text style={{ fontSize: 19, fontWeight: '900', color: colors.text }}>
+                Riders Free
+              </Text>
+            </View>
+            <Pressable
+              onPress={toggleTheme}
               style={{
                 padding: 8,
                 borderRadius: 10,
@@ -143,81 +179,63 @@ function RootNavigator() {
                 backgroundColor: colors.card,
               }}
             >
-              <Menu size={20} color={colors.text} />
-            </View>
-            <Text style={{ fontSize: 19, fontWeight: '900', color: colors.text }}>
-              Riders Free
-            </Text>
+              {theme === 'dark' ? (
+                <Sun size={18} color={colors.accent} />
+              ) : (
+                <Moon size={18} color={colors.accent} />
+              )}
+            </Pressable>
           </View>
-          <Pressable
-            onPress={toggleTheme}
-            style={{
-              padding: 8,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: colors.card,
-            }}
+          <View style={[styles.loader, { backgroundColor: colors.bg }]}>
+            <ActivityIndicator size="large" color={colors.accent} />
+          </View>
+        </View>
+      )}
+
+      {/* Overlay absoluto fixo para Atualização Obrigatória (sem desmontar o Stack nem piscar com Login) */}
+      {forceUpdate && (
+        <View style={styles.fullOverlay}>
+          <ForceUpdateScreen
+            latestVersion={forceUpdate.latestVersion}
+            downloadUrl={forceUpdate.downloadUrl}
+            message={forceUpdate.message}
+          />
+        </View>
+      )}
+
+      {/* Overlay absoluto fixo para Dispositivo Bloqueado */}
+      {!forceUpdate && isAuthenticated && isDeviceBlocked && (
+        <View
+          style={[
+            styles.fullOverlay,
+            styles.loader,
+            { backgroundColor: colors.bg, padding: 24 },
+          ]}
+        >
+          <ShieldAlert size={48} color={colors.danger} />
+          <Text
+            style={[
+              styles.modalTitle,
+              { color: colors.text, marginTop: 14, textAlign: 'center' },
+            ]}
           >
-            {theme === 'dark' ? (
-              <Sun size={18} color={colors.accent} />
-            ) : (
-              <Moon size={18} color={colors.accent} />
-            )}
+            Acesso Bloqueado
+          </Text>
+          <Text style={[styles.modalSub, { color: colors.textMuted }]}>
+            Este dispositivo foi bloqueado pela liderança do Riders Free. Caso acredite que seja um engano, entre em contato com um líder do grupo.
+          </Text>
+          <Pressable
+            style={[styles.saveBtn, { backgroundColor: colors.danger, maxWidth: 260 }]}
+            onPress={signOut}
+          >
+            <Text style={styles.saveBtnText}>Sair</Text>
           </Pressable>
         </View>
-        <View style={[styles.loader, { backgroundColor: colors.bg }]}>
-          <ActivityIndicator size="large" color={colors.accent} />
-        </View>
-      </View>
-    );
-  }
+      )}
 
-  if (forceUpdate) {
-    return (
-      <>
-        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-        <ForceUpdateScreen
-          latestVersion={forceUpdate.latestVersion}
-          downloadUrl={forceUpdate.downloadUrl}
-          message={forceUpdate.message}
-        />
-      </>
-    );
-  }
-
-  if (isAuthenticated && isDeviceBlocked) {
-    return (
-      <View style={[styles.loader, { backgroundColor: colors.bg, padding: 24 }]}>
-        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-        <ShieldAlert size={48} color={colors.danger} />
-        <Text style={[styles.modalTitle, { color: colors.text, marginTop: 14, textAlign: 'center' }]}>
-          Acesso Bloqueado
-        </Text>
-        <Text style={[styles.modalSub, { color: colors.textMuted }]}>
-          Este dispositivo foi bloqueado pela liderança do Riders Free. Caso acredite que seja um engano, entre em contato com um líder do grupo.
-        </Text>
-        <Pressable
-          style={[styles.saveBtn, { backgroundColor: colors.danger, maxWidth: 260 }]}
-          onPress={signOut}
-        >
-          <Text style={styles.saveBtnText}>Sair</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  return (
-    <>
-      <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="login" />
-        <Stack.Screen name="(tabs)" />
-      </Stack>
-
-      {/* Obrigatório após login com Google/Facebook caso ainda não tenha telefone no banco */}
+      {/* Obrigatório após login caso ainda não tenha telefone no banco */}
       <Modal
-        visible={needsPhoneSetup}
+        visible={needsPhoneSetup && !forceUpdate && !isLoading}
         transparent
         statusBarTranslucent
         navigationBarTranslucent
@@ -281,7 +299,7 @@ function RootNavigator() {
           </View>
         </View>
       </Modal>
-    </>
+    </View>
   );
 }
 
@@ -296,6 +314,11 @@ export default function RootLayout() {
 }
 
 const styles = StyleSheet.create({
+  fullOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 9999,
+    elevation: 9999,
+  },
   loader: {
     flex: 1,
     alignItems: 'center',

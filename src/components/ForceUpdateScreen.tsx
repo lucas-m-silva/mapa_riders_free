@@ -1,5 +1,16 @@
-import React from 'react';
-import { Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect } from 'react';
+import {
+  Alert,
+  BackHandler,
+  Image,
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Download } from 'lucide-react-native';
 import { useApp } from '../contexts/AppContext';
 import { APP_VERSION } from '../utils/version';
@@ -16,14 +27,38 @@ export function ForceUpdateScreen({
   message,
 }: ForceUpdateScreenProps) {
   const { colors } = useApp();
+  const insets = useSafeAreaInsets();
 
-  const handleDownload = () => {
+  // Impede que o botão Voltar do Android feche a tela de atualização obrigatória
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => sub.remove();
+  }, []);
+
+  const handleDownload = async () => {
     if (!downloadUrl) return;
-    Linking.openURL(downloadUrl);
+    try {
+      await Linking.openURL(downloadUrl);
+    } catch {
+      Alert.alert(
+        'Abrir Download',
+        `Não foi possível abrir o navegador automaticamente. Copie e abra este link:\n\n${downloadUrl}`
+      );
+    }
   };
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.bg }]}>
+    <View
+      style={[
+        styles.root,
+        {
+          backgroundColor: colors.bg,
+          paddingTop: Math.max(24, insets.top + 16),
+          paddingBottom: Math.max(24, insets.bottom + 16),
+        },
+      ]}
+    >
       <View
         style={[
           styles.card,
@@ -54,19 +89,28 @@ export function ForceUpdateScreen({
           ]}
         >
           <Text style={[styles.versionText, { color: colors.textSubtle }]}>
-            Sua versão: <Text style={{ fontWeight: '800', color: colors.danger }}>{APP_VERSION}</Text>
+            Sua versão:{' '}
+            <Text style={{ fontWeight: '800', color: colors.danger }}>
+              {APP_VERSION}
+            </Text>
           </Text>
           <Text style={[styles.versionText, { color: colors.textSubtle }]}>
-            Nova versão: <Text style={{ fontWeight: '800', color: colors.accent }}>{latestVersion}</Text>
+            Nova versão:{' '}
+            <Text style={{ fontWeight: '800', color: colors.accent }}>
+              {latestVersion}
+            </Text>
           </Text>
         </View>
 
         <Pressable
           onPress={handleDownload}
           disabled={!downloadUrl}
-          style={[
+          style={({ pressed }) => [
             styles.downloadBtn,
-            { backgroundColor: colors.accent, opacity: downloadUrl ? 1 : 0.6 },
+            {
+              backgroundColor: colors.accent,
+              opacity: !downloadUrl ? 0.6 : pressed ? 0.85 : 1,
+            },
           ]}
         >
           <Download size={18} color="#fff" />
