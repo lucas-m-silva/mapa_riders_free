@@ -688,45 +688,31 @@ export function LocationPickerField({
             ]}
           >
             {editingName
-              ? 'Editando nome (não altera o ponto marcado no mapa)'
+              ? 'Editando nome (toque em OK acima ao terminar)'
               : `Ponto no mapa: ${latitude!.toFixed(4)}, ${longitude!.toFixed(4)}`}
           </Text>
           <View style={styles.coordsActions}>
-            <Pressable
-              onPress={() => {
-                if (editingName) {
-                  skipNextSearchRef.current = true;
-                  setEditingName(false);
-                } else {
+            {!editingName && (
+              <Pressable
+                onPress={() => {
                   skipNextSearchRef.current = true;
                   setSuggestions([]);
                   setSearching(false);
                   setEditingName(true);
                   setTimeout(() => inputRef.current?.focus(), 60);
-                }
-              }}
-              style={[
-                styles.editNameBtn,
-                {
-                  backgroundColor: editingName ? colors.accent : colors.accentSoft,
-                },
-              ]}
-              hitSlop={6}
-            >
-              {editingName ? (
-                <Check size={11} color="#fff" />
-              ) : (
-                <Pencil size={11} color={colors.accent} />
-              )}
-              <Text
+                }}
                 style={[
-                  styles.editNameText,
-                  { color: editingName ? '#fff' : colors.accent },
+                  styles.editNameBtn,
+                  { backgroundColor: colors.accentSoft },
                 ]}
+                hitSlop={6}
               >
-                {editingName ? 'Concluir' : 'Editar nome'}
-              </Text>
-            </Pressable>
+                <Pencil size={11} color={colors.accent} />
+                <Text style={[styles.editNameText, { color: colors.accent }]}>
+                  Editar nome
+                </Text>
+              </Pressable>
+            )}
             {allowClear && (
               <Pressable
                 onPress={() => {

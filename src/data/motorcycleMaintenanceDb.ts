@@ -15,6 +15,7 @@ export type MaintenanceItemKey =
   | 'brake_pads_front'
   | 'brake_pads_rear'
   | 'brake_fluid'
+  | 'brake_fluid_rear'
   | 'coolant'
   | 'valves'
   | 'tire_front'
@@ -115,11 +116,19 @@ function buildItemsFromRaw(raw: RawModelSpec): MaintenanceItemSpec[] {
       },
       {
         key: 'brake_fluid',
-        title: 'Fluido de Freio (DOT 4)',
+        title: 'Fluido de Freio Dianteiro (DOT 4)',
         category: 'freios',
         defaultIntervalKm: 15000,
         defaultIntervalMonths: raw.brakeFluidMonths ?? 24,
-        description: 'Substituição preventiva para manter eficiência hidráulica.',
+        description: 'Substituição preventiva do fluido do sistema dianteiro.',
+      },
+      {
+        key: 'brake_fluid_rear',
+        title: 'Fluido de Freio Traseiro (DOT 4)',
+        category: 'freios',
+        defaultIntervalKm: 15000,
+        defaultIntervalMonths: raw.brakeFluidMonths ?? 24,
+        description: 'Substituição preventiva do fluido do sistema traseiro.',
       },
       {
         key: 'tire_front',
@@ -354,11 +363,19 @@ function buildItemsFromRaw(raw: RawModelSpec): MaintenanceItemSpec[] {
     },
     {
       key: 'brake_fluid',
-      title: 'Fluido de Freio (DOT 4)',
+      title: 'Fluido de Freio Dianteiro (DOT 4)',
       category: 'freios',
       defaultIntervalKm: 20000,
       defaultIntervalMonths: raw.brakeFluidMonths ?? 24,
-      description: 'Substituição obrigatória por tempo (o fluido absorve umidade e perde eficiência).',
+      description: 'Substituição obrigatória por tempo no freio dianteiro (absorve umidade).',
+    },
+    {
+      key: 'brake_fluid_rear',
+      title: 'Fluido de Freio Traseiro (DOT 4)',
+      category: 'freios',
+      defaultIntervalKm: 20000,
+      defaultIntervalMonths: raw.brakeFluidMonths ?? 24,
+      description: 'Substituição obrigatória por tempo no freio traseiro (absorve umidade).',
     },
     {
       key: 'tire_front',

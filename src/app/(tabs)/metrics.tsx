@@ -254,6 +254,8 @@ export default function MetricsScreen() {
           date: string;
           km: number;
           cost: number;
+          partCost: number;
+          laborCost: number;
           note?: string;
         }[] = [];
 
@@ -263,11 +265,17 @@ export default function MetricsScreen() {
           const hist = rec?.history ?? [];
           if (hist.length > 0) {
             hist.forEach((h) => {
+              const rawTotal = Number(h.cost ?? 0);
+              const hasSplit = h.partCost != null || h.laborCost != null;
+              const pCost = hasSplit ? Math.max(0, Number(h.partCost ?? 0)) : rawTotal;
+              const lCost = hasSplit ? Math.max(0, Number(h.laborCost ?? 0)) : 0;
               logs.push({
                 itemTitle,
                 date: h.date,
                 km: Number(h.km ?? 0),
-                cost: Number(h.cost ?? 0),
+                cost: hasSplit ? pCost + lCost : rawTotal,
+                partCost: pCost,
+                laborCost: lCost,
                 note: h.note,
               });
             });
@@ -277,6 +285,8 @@ export default function MetricsScreen() {
               date: rec.lastDoneDate || '',
               km: Number(rec.lastDoneKm ?? 0),
               cost: 0,
+              partCost: 0,
+              laborCost: 0,
               note: rec.notes,
             });
           }
@@ -284,6 +294,8 @@ export default function MetricsScreen() {
 
         logs.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
         const totalCost = logs.reduce((acc, l) => acc + l.cost, 0);
+        const totalPartCost = logs.reduce((acc, l) => acc + l.partCost, 0);
+        const totalLaborCost = logs.reduce((acc, l) => acc + l.laborCost, 0);
 
         if (rawData.currentOdometerKm <= 0 && logs.length === 0) return null;
 
@@ -293,6 +305,8 @@ export default function MetricsScreen() {
           trackedItemsCount: trackedKeys.length,
           logsCount: logs.length,
           totalCost,
+          totalPartCost,
+          totalLaborCost,
           logs,
         };
       })
@@ -300,11 +314,15 @@ export default function MetricsScreen() {
       .sort((a, b) => b.totalCost - a.totalCost || b.logsCount - a.logsCount);
 
     const groupTotalSpent = memberRows.reduce((acc, m) => acc + m.totalCost, 0);
+    const groupPartsSpent = memberRows.reduce((acc, m) => acc + m.totalPartCost, 0);
+    const groupLaborSpent = memberRows.reduce((acc, m) => acc + m.totalLaborCost, 0);
     const groupTotalLogs = memberRows.reduce((acc, m) => acc + m.logsCount, 0);
 
     return {
       memberRows,
       groupTotalSpent,
+      groupPartsSpent,
+      groupLaborSpent,
       groupTotalLogs,
     };
   }, [riders, currentUser?.id, maintenanceData]);
@@ -533,10 +551,19 @@ export default function MetricsScreen() {
                 </Text>
               </Text>
               <Text style={[styles.insightLine, { color: colors.textMuted }]}>
-                • Total investido em peças/serviços no grupo:{' '}
+                • Total investido no grupo:{' '}
                 <Text style={{ color: colors.accent, fontWeight: '800' }}>
                   {formatCurrencyBr(maintenanceInsights.groupTotalSpent)}
                 </Text>
+                {' '}(Peças:{' '}
+                <Text style={{ color: colors.text, fontWeight: '700' }}>
+                  {formatCurrencyBr(maintenanceInsights.groupPartsSpent)}
+                </Text>
+                {' '}• Mão de obra:{' '}
+                <Text style={{ color: '#10B981', fontWeight: '700' }}>
+                  {formatCurrencyBr(maintenanceInsights.groupLaborSpent)}
+                </Text>
+                )
               </Text>
 
               {maintenanceInsights.memberRows.length === 0 ? (
@@ -577,6 +604,9 @@ export default function MetricsScreen() {
                               <Text style={{ color: colors.accent, fontWeight: '800' }}>
                                 {formatCurrencyBr(m.totalCost)}
                               </Text>
+                              {m.totalLaborCost > 0
+                                ? ` (Peças ${formatCurrencyBr(m.totalPartCost)} + M.O. ${formatCurrencyBr(m.totalLaborCost)})`
+                                : ''}
                             </Text>
                           </View>
                           {isOpen ? (
@@ -625,15 +655,28 @@ export default function MetricsScreen() {
                                     </Text>
                                   </View>
                                   {log.cost > 0 && (
-                                    <Text
-                                      style={{
-                                        fontSize: 12,
-                                        fontWeight: '800',
-                                        color: colors.accent,
-                                      }}
-                                    >
-                                      {formatCurrencyBr(log.cost)}
-                                    </Text>
+                                    <View style={{ alignItems: 'flex-end' }}>
+                                      <Text
+                                        style={{
+                                          fontSize: 12,
+                                          fontWeight: '800',
+                                          color: colors.accent,
+                                        }}
+                                      >
+                                        {formatCurrencyBr(log.cost)}
+                                      </Text>
+                                      {log.laborCost > 0 && (
+                                        <Text
+                                          style={{
+                                            fontSize: 10,
+                                            color: '#10B981',
+                                            fontWeight: '600',
+                                          }}
+                                        >
+                                          M.O. {formatCurrencyBr(log.laborCost)}
+                                        </Text>
+                                      )}
+                                    </View>
                                   )}
                                 </View>
                               ))

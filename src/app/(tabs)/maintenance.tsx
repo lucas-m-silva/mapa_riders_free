@@ -50,6 +50,63 @@ import { resolveFuelPreferences } from '../../utils/fuelCost';
 type ItemUrgency = 'overdue' | 'soon' | 'ok' | 'untracked';
 type FilterTab = 'all' | 'urgent' | 'ok' | 'untracked';
 type CategoryFilter = 'all' | MaintenanceItemSpec['category'];
+type DualSideChoice = 'front' | 'rear' | 'both';
+
+interface DualPairDef {
+  id: string;
+  title: string;
+  category: MaintenanceItemSpec['category'];
+  frontKey: string;
+  rearKey: string;
+}
+
+const DUAL_PAIRS: DualPairDef[] = [
+  {
+    id: 'tires_group',
+    title: 'Pneus (Dianteiro e Traseiro)',
+    category: 'ciclistica',
+    frontKey: 'tire_front',
+    rearKey: 'tire_rear',
+  },
+  {
+    id: 'brake_pads_group',
+    title: 'Pastilhas / Lonas de Freio',
+    category: 'freios',
+    frontKey: 'brake_pads_front',
+    rearKey: 'brake_pads_rear',
+  },
+  {
+    id: 'brake_fluid_group',
+    title: 'Fluido de Freio (DOT 4)',
+    category: 'freios',
+    frontKey: 'brake_fluid',
+    rearKey: 'brake_fluid_rear',
+  },
+];
+
+const DUAL_CHILD_KEYS = new Set(
+  DUAL_PAIRS.flatMap((p) => [p.frontKey, p.rearKey])
+);
+
+const URGENCY_RANK: Record<ItemUrgency, number> = {
+  overdue: 3,
+  soon: 2,
+  ok: 1,
+  untracked: 0,
+};
+
+type DisplayEntry =
+  | { kind: 'single'; item: ComputedMaintenanceItem }
+  | {
+      kind: 'dual';
+      id: string;
+      title: string;
+      category: MaintenanceItemSpec['category'];
+      front: ComputedMaintenanceItem;
+      rear: ComputedMaintenanceItem;
+      worstUrgency: ItemUrgency;
+      sortScore: number;
+    };
 
 interface ComputedMaintenanceItem {
   spec: MaintenanceItemSpec;
@@ -350,14 +407,26 @@ export default function MaintenanceScreen() {
   const [specEthanolKmLInput, setSpecEthanolKmLInput] = useState('');
 
   // Modal separado por ação do item: 'log' (Registrar Última Troca) ou 'intervals' (Configurar Intervalos)
+  // Suporta item único OU par unificado (Dianteiro / Traseiro)
   const [editingSpec, setEditingSpec] = useState<MaintenanceItemSpec | null>(null);
+  const [editingDual, setEditingDual] = useState<{
+    title: string;
+    front: MaintenanceItemSpec;
+    rear: MaintenanceItemSpec;
+  } | null>(null);
+  const [dualChoice, setDualChoice] = useState<DualSideChoice>('both');
   const [modalMode, setModalMode] = useState<'log' | 'intervals'>('log');
   const [lastKmInput, setLastKmInput] = useState('');
   const [lastDateInput, setLastDateInput] = useState(todayIso());
+  const [partCostInput, setPartCostInput] = useState('');
+  const [laborCostInput, setLaborCostInput] = useState('');
+  const [rearPartCostInput, setRearPartCostInput] = useState('');
+  const [rearLaborCostInput, setRearLaborCostInput] = useState('');
+  const [noteInput, setNoteInput] = useState('');
   const [intervalKmInput, setIntervalKmInput] = useState('');
   const [intervalMonthsInput, setIntervalMonthsInput] = useState('');
-  const [costInput, setCostInput] = useState('');
-  const [noteInput, setNoteInput] = useState('');
+  const [rearIntervalKmInput, setRearIntervalKmInput] = useState('');
+  const [rearIntervalMonthsInput, setRearIntervalMonthsInput] = useState('');
 
   useEffect(() => {
     setOdometerInput(
@@ -426,33 +495,83 @@ export default function MaintenanceScreen() {
     effectiveTirePressure,
   ]);
 
+  const displayEntries = useMemo<DisplayEntry[]>(() => {
+    const byKey = new Map<string, ComputedMaintenanceItem>();
+    computedItems.forEach((it) => byKey.set(it.spec.key, it));
+
+    const list: DisplayEntry[] = [];
+    DUAL_PAIRS.forEach((pair) => {
+      const front = byKey.get(pair.frontKey);
+      const rear = byKey.get(pair.rearKey);
+      if (front && rear) {
+        const worstUrgency: ItemUrgency =
+          URGENCY_RANK[front.urgency] >= URGENCY_RANK[rear.urgency]
+            ? front.urgency
+            : rear.urgency;
+        list.push({
+          kind: 'dual',
+          id: pair.id,
+          title: pair.title,
+          category: pair.category,
+          front,
+          rear,
+          worstUrgency,
+          sortScore: Math.min(front.sortScore, rear.sortScore),
+        });
+      }
+    });
+
+    computedItems.forEach((it) => {
+      if (!DUAL_CHILD_KEYS.has(it.spec.key)) {
+        list.push({ kind: 'single', item: it });
+      }
+    });
+
+    return list.sort((a, b) => {
+      const sa = a.kind === 'single' ? a.item.sortScore : a.sortScore;
+      const sb = b.kind === 'single' ? b.item.sortScore : b.sortScore;
+      return sa - sb;
+    });
+  }, [computedItems]);
+
   const counts = useMemo(() => {
     let overdue = 0;
     let soon = 0;
     let ok = 0;
     let untracked = 0;
-    computedItems.forEach((it) => {
-      if (it.urgency === 'overdue') overdue += 1;
-      else if (it.urgency === 'soon') soon += 1;
-      else if (it.urgency === 'ok') ok += 1;
+    displayEntries.forEach((entry) => {
+      const u = entry.kind === 'single' ? entry.item.urgency : entry.worstUrgency;
+      if (u === 'overdue') overdue += 1;
+      else if (u === 'soon') soon += 1;
+      else if (u === 'ok') ok += 1;
       else untracked += 1;
     });
     return { overdue, soon, ok, untracked };
-  }, [computedItems]);
+  }, [displayEntries]);
 
-  const filteredItems = useMemo(() => {
-    return computedItems.filter((it) => {
-      if (categoryFilter !== 'all' && it.spec.category !== categoryFilter) {
+  const filteredEntries = useMemo(() => {
+    return displayEntries.filter((entry) => {
+      const cat = entry.kind === 'single' ? entry.item.spec.category : entry.category;
+      if (categoryFilter !== 'all' && cat !== categoryFilter) {
         return false;
       }
+      const u = entry.kind === 'single' ? entry.item.urgency : entry.worstUrgency;
       if (statusFilter === 'urgent') {
-        return it.urgency === 'overdue' || it.urgency === 'soon';
+        if (entry.kind === 'dual') {
+          return (
+            entry.front.urgency === 'overdue' ||
+            entry.front.urgency === 'soon' ||
+            entry.rear.urgency === 'overdue' ||
+            entry.rear.urgency === 'soon'
+          );
+        }
+        return u === 'overdue' || u === 'soon';
       }
-      if (statusFilter === 'ok') return it.urgency === 'ok';
-      if (statusFilter === 'untracked') return it.urgency === 'untracked';
+      if (statusFilter === 'ok') return u === 'ok';
+      if (statusFilter === 'untracked') return u === 'untracked';
       return true;
     });
-  }, [computedItems, statusFilter, categoryFilter]);
+  }, [displayEntries, statusFilter, categoryFilter]);
 
   const openSpecsModal = () => {
     setSpecOilInput(effectiveOilSpec);
@@ -548,10 +667,16 @@ export default function MaintenanceScreen() {
     setSpecsModalVisible(false);
   };
 
+  const closeItemModal = () => {
+    setEditingSpec(null);
+    setEditingDual(null);
+  };
+
   const openItemModal = (
     item: ComputedMaintenanceItem,
     mode: 'log' | 'intervals'
   ) => {
+    setEditingDual(null);
     setEditingSpec(item.spec);
     setModalMode(mode);
 
@@ -564,7 +689,10 @@ export default function MaintenanceScreen() {
           : ''
       );
       setLastDateInput(todayIso());
-      setCostInput('');
+      setPartCostInput('');
+      setLaborCostInput('');
+      setRearPartCostInput('');
+      setRearLaborCostInput('');
       setNoteInput('');
     } else {
       setIntervalKmInput(
@@ -578,11 +706,119 @@ export default function MaintenanceScreen() {
     }
   };
 
+  const openDualModal = (
+    entry: Extract<DisplayEntry, { kind: 'dual' }>,
+    mode: 'log' | 'intervals'
+  ) => {
+    setEditingSpec(null);
+    setEditingDual({
+      title: entry.title,
+      front: entry.front.spec,
+      rear: entry.rear.spec,
+    });
+    setModalMode(mode);
+
+    const frontUrgent =
+      entry.front.urgency === 'overdue' || entry.front.urgency === 'soon';
+    const rearUrgent =
+      entry.rear.urgency === 'overdue' || entry.rear.urgency === 'soon';
+    if (frontUrgent && !rearUrgent) setDualChoice('front');
+    else if (rearUrgent && !frontUrgent) setDualChoice('rear');
+    else setDualChoice('both');
+
+    if (mode === 'log') {
+      setLastKmInput(
+        liveOdometerKm > 0
+          ? String(liveOdometerKm)
+          : entry.rear.record.lastDoneKm != null
+          ? String(entry.rear.record.lastDoneKm)
+          : entry.front.record.lastDoneKm != null
+          ? String(entry.front.record.lastDoneKm)
+          : ''
+      );
+      setLastDateInput(todayIso());
+      setPartCostInput('');
+      setLaborCostInput('');
+      setRearPartCostInput('');
+      setRearLaborCostInput('');
+      setNoteInput('');
+    } else {
+      setIntervalKmInput(
+        entry.front.effectiveIntervalKm > 0
+          ? String(entry.front.effectiveIntervalKm)
+          : ''
+      );
+      setIntervalMonthsInput(
+        entry.front.effectiveIntervalMonths > 0
+          ? String(entry.front.effectiveIntervalMonths)
+          : ''
+      );
+      setRearIntervalKmInput(
+        entry.rear.effectiveIntervalKm > 0
+          ? String(entry.rear.effectiveIntervalKm)
+          : ''
+      );
+      setRearIntervalMonthsInput(
+        entry.rear.effectiveIntervalMonths > 0
+          ? String(entry.rear.effectiveIntervalMonths)
+          : ''
+      );
+    }
+  };
+
+  const parseMoneyInput = (raw: string): number => {
+    if (!raw.trim()) return 0;
+    const n = Number(raw.replace(',', '.').replace(/[^\d.]/g, ''));
+    return Number.isFinite(n) && n > 0 ? Number(n.toFixed(2)) : 0;
+  };
+
   const handleSaveModal = async () => {
-    if (!editingSpec) return;
-    const prevRec = maintenanceData.items[editingSpec.key] ?? {};
+    if (!editingSpec && !editingDual) return;
 
     if (modalMode === 'intervals') {
+      if (editingDual) {
+        const fKm = intervalKmInput.trim()
+          ? Number(intervalKmInput.replace(/[^\d]/g, ''))
+          : 0;
+        const fMo = intervalMonthsInput.trim()
+          ? Number(intervalMonthsInput.replace(/[^\d]/g, ''))
+          : 0;
+        const rKm = rearIntervalKmInput.trim()
+          ? Number(rearIntervalKmInput.replace(/[^\d]/g, ''))
+          : 0;
+        const rMo = rearIntervalMonthsInput.trim()
+          ? Number(rearIntervalMonthsInput.replace(/[^\d]/g, ''))
+          : 0;
+
+        const prevFront = maintenanceData.items[editingDual.front.key] ?? {};
+        const prevRear = maintenanceData.items[editingDual.rear.key] ?? {};
+
+        await updateMaintenanceData({
+          ...maintenanceData,
+          items: {
+            ...maintenanceData.items,
+            [editingDual.front.key]: {
+              ...prevFront,
+              customIntervalKm:
+                fKm === editingDual.front.defaultIntervalKm ? null : fKm,
+              customIntervalMonths:
+                fMo === editingDual.front.defaultIntervalMonths ? null : fMo,
+            },
+            [editingDual.rear.key]: {
+              ...prevRear,
+              customIntervalKm:
+                rKm === editingDual.rear.defaultIntervalKm ? null : rKm,
+              customIntervalMonths:
+                rMo === editingDual.rear.defaultIntervalMonths ? null : rMo,
+            },
+          },
+        });
+        closeItemModal();
+        return;
+      }
+
+      if (!editingSpec) return;
+      const prevRec = maintenanceData.items[editingSpec.key] ?? {};
       const parsedIntKm = intervalKmInput.trim()
         ? Number(intervalKmInput.replace(/[^\d]/g, ''))
         : 0;
@@ -590,17 +826,14 @@ export default function MaintenanceScreen() {
         ? Number(intervalMonthsInput.replace(/[^\d]/g, ''))
         : 0;
 
-      const customIntervalKm =
-        parsedIntKm === editingSpec.defaultIntervalKm ? null : parsedIntKm;
-      const customIntervalMonths =
-        parsedIntMonths === editingSpec.defaultIntervalMonths
-          ? null
-          : parsedIntMonths;
-
       const updatedRec: MaintenanceItemRecord = {
         ...prevRec,
-        customIntervalKm,
-        customIntervalMonths,
+        customIntervalKm:
+          parsedIntKm === editingSpec.defaultIntervalKm ? null : parsedIntKm,
+        customIntervalMonths:
+          parsedIntMonths === editingSpec.defaultIntervalMonths
+            ? null
+            : parsedIntMonths,
       };
 
       await updateMaintenanceData({
@@ -611,16 +844,13 @@ export default function MaintenanceScreen() {
         },
       });
 
-      setEditingSpec(null);
+      closeItemModal();
       return;
     }
 
-    // Modo 'log': salva apenas o registro da troca/serviço e histórico
+    // Modo 'log': salva registro da troca/serviço com valor de peça e mão de obra separados
     const parsedLastKm = lastKmInput.trim()
       ? Number(lastKmInput.replace(/[^\d]/g, ''))
-      : null;
-    const parsedCost = costInput.trim()
-      ? Number(costInput.replace(',', '.').replace(/[^\d.]/g, ''))
       : null;
 
     if (parsedLastKm !== null && !Number.isFinite(parsedLastKm)) {
@@ -630,28 +860,67 @@ export default function MaintenanceScreen() {
       return;
     }
 
-    const nextHistory: MaintenanceHistoryEntry[] = [...(prevRec.history ?? [])];
-    if (
-      (parsedLastKm !== null || (parsedCost && parsedCost > 0)) &&
-      lastDateInput.trim()
-    ) {
-      nextHistory.unshift({
-        date: lastDateInput.trim(),
-        km: parsedLastKm ?? liveOdometerKm,
-        cost: parsedCost && parsedCost > 0 ? parsedCost : null,
-        note: noteInput.trim() || undefined,
-      });
-    }
-
-    const updatedRec: MaintenanceItemRecord = {
-      ...prevRec,
-      lastDoneKm: parsedLastKm,
-      lastDoneDate: lastDateInput.trim() || null,
-      notes: noteInput.trim() || prevRec.notes,
-      history: nextHistory.slice(0, 20),
+    const buildUpdatedRec = (
+      key: string,
+      partVal: number,
+      laborVal: number
+    ): MaintenanceItemRecord => {
+      const prevRec = maintenanceData.items[key] ?? {};
+      const totalVal = Number((partVal + laborVal).toFixed(2));
+      const nextHistory: MaintenanceHistoryEntry[] = [...(prevRec.history ?? [])];
+      if ((parsedLastKm !== null || totalVal > 0) && lastDateInput.trim()) {
+        nextHistory.unshift({
+          date: lastDateInput.trim(),
+          km: parsedLastKm ?? liveOdometerKm,
+          cost: totalVal > 0 ? totalVal : null,
+          partCost: partVal > 0 ? partVal : null,
+          laborCost: laborVal > 0 ? laborVal : null,
+          note: noteInput.trim() || undefined,
+        });
+      }
+      return {
+        ...prevRec,
+        lastDoneKm: parsedLastKm,
+        lastDoneDate: lastDateInput.trim() || null,
+        notes: noteInput.trim() || prevRec.notes,
+        history: nextHistory.slice(0, 20),
+      };
     };
 
-    // Se a troca registrada tem KM maior que o odômetro atual, atualiza o odômetro também
+    const nextItems = { ...maintenanceData.items };
+
+    if (editingDual) {
+      const frontPart = parseMoneyInput(partCostInput);
+      const frontLabor = parseMoneyInput(laborCostInput);
+      const rearPart =
+        dualChoice === 'both'
+          ? parseMoneyInput(rearPartCostInput)
+          : parseMoneyInput(partCostInput);
+      const rearLabor =
+        dualChoice === 'both'
+          ? parseMoneyInput(rearLaborCostInput)
+          : parseMoneyInput(laborCostInput);
+
+      if (dualChoice === 'front' || dualChoice === 'both') {
+        nextItems[editingDual.front.key] = buildUpdatedRec(
+          editingDual.front.key,
+          frontPart,
+          frontLabor
+        );
+      }
+      if (dualChoice === 'rear' || dualChoice === 'both') {
+        nextItems[editingDual.rear.key] = buildUpdatedRec(
+          editingDual.rear.key,
+          rearPart,
+          rearLabor
+        );
+      }
+    } else if (editingSpec) {
+      const pCost = parseMoneyInput(partCostInput);
+      const lCost = parseMoneyInput(laborCostInput);
+      nextItems[editingSpec.key] = buildUpdatedRec(editingSpec.key, pCost, lCost);
+    }
+
     const nextOdometer =
       parsedLastKm !== null && parsedLastKm > liveOdometerKm
         ? parsedLastKm
@@ -660,17 +929,30 @@ export default function MaintenanceScreen() {
     await updateMaintenanceData({
       ...maintenanceData,
       currentOdometerKm: nextOdometer,
-      items: {
-        ...maintenanceData.items,
-        [editingSpec.key]: updatedRec,
-      },
+      items: nextItems,
     });
 
-    setEditingSpec(null);
+    closeItemModal();
   };
 
   // Reset individual de apenas 1 campo (KM ou Tempo) do item em edição!
-  const handleResetIntervalKm = () => {
+  const handleResetIntervalKm = (side: 'front' | 'rear' = 'front') => {
+    if (editingDual) {
+      if (side === 'front') {
+        setIntervalKmInput(
+          editingDual.front.defaultIntervalKm > 0
+            ? String(editingDual.front.defaultIntervalKm)
+            : ''
+        );
+      } else {
+        setRearIntervalKmInput(
+          editingDual.rear.defaultIntervalKm > 0
+            ? String(editingDual.rear.defaultIntervalKm)
+            : ''
+        );
+      }
+      return;
+    }
     if (!editingSpec) return;
     setIntervalKmInput(
       editingSpec.defaultIntervalKm > 0
@@ -679,7 +961,23 @@ export default function MaintenanceScreen() {
     );
   };
 
-  const handleResetIntervalMonths = () => {
+  const handleResetIntervalMonths = (side: 'front' | 'rear' = 'front') => {
+    if (editingDual) {
+      if (side === 'front') {
+        setIntervalMonthsInput(
+          editingDual.front.defaultIntervalMonths > 0
+            ? String(editingDual.front.defaultIntervalMonths)
+            : ''
+        );
+      } else {
+        setRearIntervalMonthsInput(
+          editingDual.rear.defaultIntervalMonths > 0
+            ? String(editingDual.rear.defaultIntervalMonths)
+            : ''
+        );
+      }
+      return;
+    }
     if (!editingSpec) return;
     setIntervalMonthsInput(
       editingSpec.defaultIntervalMonths > 0
@@ -688,16 +986,15 @@ export default function MaintenanceScreen() {
     );
   };
 
-  const handleDeleteHistoryEntry = async (index: number) => {
-    if (!editingSpec) return;
-    const prevRec = maintenanceData.items[editingSpec.key];
+  const handleDeleteHistoryEntry = async (itemKey: string, index: number) => {
+    const prevRec = maintenanceData.items[itemKey];
     if (!prevRec?.history) return;
     const updatedHistory = prevRec.history.filter((_, idx) => idx !== index);
     await updateMaintenanceData({
       ...maintenanceData,
       items: {
         ...maintenanceData.items,
-        [editingSpec.key]: {
+        [itemKey]: {
           ...prevRec,
           history: updatedHistory,
         },
@@ -709,14 +1006,52 @@ export default function MaintenanceScreen() {
     ? maintenanceData.items[editingSpec.key]
     : undefined;
 
+  const combinedDualHistory = useMemo(() => {
+    if (!editingDual) return [];
+    const frontList = (
+      maintenanceData.items[editingDual.front.key]?.history ?? []
+    ).map((entry, idx) => ({
+      sideLabel: 'Dianteiro',
+      itemKey: editingDual.front.key,
+      idx,
+      entry,
+    }));
+    const rearList = (
+      maintenanceData.items[editingDual.rear.key]?.history ?? []
+    ).map((entry, idx) => ({
+      sideLabel: 'Traseiro',
+      itemKey: editingDual.rear.key,
+      idx,
+      entry,
+    }));
+    return [...frontList, ...rearList].sort((a, b) =>
+      (b.entry.date || '').localeCompare(a.entry.date || '')
+    );
+  }, [editingDual, maintenanceData.items]);
+
+  const frontDefaultKm = editingDual
+    ? editingDual.front.defaultIntervalKm
+    : editingSpec?.defaultIntervalKm ?? 0;
+  const frontDefaultMonths = editingDual
+    ? editingDual.front.defaultIntervalMonths
+    : editingSpec?.defaultIntervalMonths ?? 0;
+
   const isKmFieldDifferent =
-    editingSpec !== null &&
-    Number(intervalKmInput.replace(/[^\d]/g, '') || 0) !==
-      editingSpec.defaultIntervalKm;
+    (editingSpec !== null || editingDual !== null) &&
+    Number(intervalKmInput.replace(/[^\d]/g, '') || 0) !== frontDefaultKm;
   const isMonthsFieldDifferent =
-    editingSpec !== null &&
+    (editingSpec !== null || editingDual !== null) &&
     Number(intervalMonthsInput.replace(/[^\d]/g, '') || 0) !==
-      editingSpec.defaultIntervalMonths;
+      frontDefaultMonths;
+
+  const isRearKmDifferent =
+    editingDual !== null &&
+    Number(rearIntervalKmInput.replace(/[^\d]/g, '') || 0) !==
+      editingDual.rear.defaultIntervalKm;
+  const isRearMonthsDifferent =
+    editingDual !== null &&
+    Number(rearIntervalMonthsInput.replace(/[^\d]/g, '') || 0) !==
+      editingDual.rear.defaultIntervalMonths;
 
   const urgencyPalette = (u: ItemUrgency) => {
     if (u === 'overdue') {
@@ -1128,7 +1463,7 @@ export default function MaintenanceScreen() {
         >
           {(
             [
-              { key: 'all', label: `Todos (${computedItems.length})` },
+              { key: 'all', label: `Todos (${displayEntries.length})` },
               {
                 key: 'urgent',
                 label: `Urgentes (${counts.overdue + counts.soon})`,
@@ -1197,9 +1532,9 @@ export default function MaintenanceScreen() {
           })}
         </ScrollView>
 
-        {/* Cards de Manutenção (Auto-ordenados por urgência) */}
+        {/* Cards de Manutenção (Auto-ordenados por urgência; Dianteiro/Traseiro unificados) */}
         <View style={{ gap: 10, marginTop: 12 }}>
-          {filteredItems.length === 0 ? (
+          {filteredEntries.length === 0 ? (
             <View
               style={[
                 styles.emptyBox,
@@ -1211,7 +1546,202 @@ export default function MaintenanceScreen() {
               </Text>
             </View>
           ) : (
-            filteredItems.map((item) => {
+            filteredEntries.map((entry) => {
+              if (entry.kind === 'dual') {
+                const pal = urgencyPalette(entry.worstUrgency);
+                const sides = [
+                  { label: 'Dianteiro', data: entry.front },
+                  { label: 'Traseiro', data: entry.rear },
+                ];
+                return (
+                  <View
+                    key={entry.id}
+                    style={[
+                      styles.itemCard,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: pal.border,
+                        borderLeftWidth: 4,
+                      },
+                    ]}
+                  >
+                    <View style={styles.itemHeader}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.itemTitle, { color: colors.text }]}>
+                          {entry.title}
+                        </Text>
+                        <Text
+                          style={[styles.itemIntervalMeta, { color: colors.textSubtle }]}
+                        >
+                          Dianteiro e Traseiro no mesmo painel • Toque para registrar 1 ou os 2
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.urgencyBadge,
+                          { backgroundColor: pal.badgeBg },
+                        ]}
+                      >
+                        <Text style={[styles.urgencyText, { color: pal.text }]}>
+                          {pal.label}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={{ gap: 8, marginTop: 10 }}>
+                      {sides.map(({ label, data }) => {
+                        const sPal = urgencyPalette(data.urgency);
+                        const sBar = Math.min(1, Math.max(0.04, data.progressRatio));
+                        const intParts: string[] = [];
+                        if (data.effectiveIntervalKm > 0) {
+                          intParts.push(
+                            `${data.effectiveIntervalKm.toLocaleString('pt-BR')} km`
+                          );
+                        }
+                        if (data.effectiveIntervalMonths > 0) {
+                          intParts.push(
+                            `${data.effectiveIntervalMonths} ${
+                              data.effectiveIntervalMonths === 1 ? 'mês' : 'meses'
+                            }`
+                          );
+                        }
+                        return (
+                          <View
+                            key={`${entry.id}-${label}`}
+                            style={[
+                              styles.dualSideBox,
+                              {
+                                backgroundColor: colors.inputBg,
+                                borderColor: colors.border,
+                              },
+                            ]}
+                          >
+                            <View style={styles.dualSideTop}>
+                              <Text style={[styles.dualSideLabel, { color: colors.text }]}>
+                                {label}
+                              </Text>
+                              <Text
+                                style={{
+                                  fontSize: 10,
+                                  color: colors.textSubtle,
+                                  flex: 1,
+                                  marginLeft: 6,
+                                }}
+                              >
+                                ({intParts.join(' ou ') || 'Livre'})
+                              </Text>
+                              <Text
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: '800',
+                                  color: sPal.text,
+                                }}
+                              >
+                                {sPal.label}
+                              </Text>
+                            </View>
+                            {data.urgency !== 'untracked' ? (
+                              <>
+                                <View
+                                  style={[
+                                    styles.progressTrack,
+                                    { backgroundColor: colors.card, marginTop: 5 },
+                                  ]}
+                                >
+                                  <View
+                                    style={[
+                                      styles.progressFill,
+                                      {
+                                        width: `${Math.round(sBar * 100)}%`,
+                                        backgroundColor: sPal.bar,
+                                      },
+                                    ]}
+                                  />
+                                </View>
+                                <Text
+                                  style={[
+                                    styles.statusHeadline,
+                                    { color: sPal.text, marginTop: 4, fontSize: 11 },
+                                  ]}
+                                >
+                                  {data.statusHeadline}
+                                </Text>
+                                {(data.record.lastDoneKm != null ||
+                                  data.record.lastDoneDate) && (
+                                  <Text
+                                    style={[
+                                      styles.lastDoneLine,
+                                      { color: colors.textSubtle },
+                                    ]}
+                                  >
+                                    Último:{' '}
+                                    {data.record.lastDoneKm != null
+                                      ? `${data.record.lastDoneKm.toLocaleString('pt-BR')} km`
+                                      : '—'}
+                                    {data.record.lastDoneDate
+                                      ? ` em ${formatBrDate(data.record.lastDoneDate)}`
+                                      : ''}
+                                  </Text>
+                                )}
+                              </>
+                            ) : (
+                              <Text
+                                style={{
+                                  fontSize: 11,
+                                  color: colors.textSubtle,
+                                  marginTop: 3,
+                                }}
+                              >
+                                Sem registro ainda
+                              </Text>
+                            )}
+                          </View>
+                        );
+                      })}
+                    </View>
+
+                    <View style={styles.itemActionsRow}>
+                      <Pressable
+                        onPress={() => openDualModal(entry, 'log')}
+                        style={[
+                          styles.actionPrimaryBtn,
+                          { backgroundColor: colors.accent },
+                        ]}
+                      >
+                        <CheckCircle2 size={14} color="#fff" />
+                        <Text style={styles.actionPrimaryText}>
+                          {entry.worstUrgency === 'untracked'
+                            ? 'Registrar Troca'
+                            : 'Troquei Agora'}
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={() => openDualModal(entry, 'intervals')}
+                        style={[
+                          styles.actionSecondaryBtn,
+                          {
+                            backgroundColor: colors.inputBg,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <SlidersHorizontal size={14} color={colors.accent} />
+                        <Text
+                          style={[
+                            styles.actionSecondaryText,
+                            { color: colors.accent },
+                          ]}
+                        >
+                          Intervalos
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              }
+
+              const item = entry.item;
               const pal = urgencyPalette(item.urgency);
               const clampedBar = Math.min(1, Math.max(0.04, item.progressRatio));
               const intervalLabelParts: string[] = [];
@@ -1380,12 +1910,12 @@ export default function MaintenanceScreen() {
 
       {/* Modal Separado: Registrar Troca (log) OU Configurar Intervalos (intervals) */}
       <Modal
-        visible={editingSpec !== null}
+        visible={editingSpec !== null || editingDual !== null}
         transparent
         statusBarTranslucent
         navigationBarTranslucent
         animationType="slide"
-        onRequestClose={() => setEditingSpec(null)}
+        onRequestClose={closeItemModal}
       >
         <View style={styles.modalOverlay}>
           <View
@@ -1397,7 +1927,7 @@ export default function MaintenanceScreen() {
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.modalTitle, { color: colors.text }]}>
-                  {editingSpec?.title}
+                  {editingDual ? editingDual.title : editingSpec?.title}
                 </Text>
                 <Text style={{ fontSize: 11, color: colors.textSubtle }}>
                   {modalMode === 'log'
@@ -1405,7 +1935,7 @@ export default function MaintenanceScreen() {
                     : 'Definir de quanto em quanto KM ou tempo trocar'}
                 </Text>
               </View>
-              <Pressable onPress={() => setEditingSpec(null)} hitSlop={8}>
+              <Pressable onPress={closeItemModal} hitSlop={8}>
                 <X size={20} color={colors.textSubtle} />
               </Pressable>
             </View>
@@ -1413,6 +1943,53 @@ export default function MaintenanceScreen() {
             <ScrollView showsVerticalScrollIndicator={false}>
               {modalMode === 'log' ? (
                 <>
+                  {/* Seletor Dianteiro / Traseiro / Os dois quando for item unificado */}
+                  {editingDual && (
+                    <View style={{ marginBottom: 12 }}>
+                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                        Qual lado foi trocado?
+                      </Text>
+                      <View style={styles.dualChoiceRow}>
+                        {(
+                          [
+                            { key: 'front', label: 'Dianteiro' },
+                            { key: 'rear', label: 'Traseiro' },
+                            { key: 'both', label: 'Os dois' },
+                          ] as { key: DualSideChoice; label: string }[]
+                        ).map((opt) => {
+                          const active = dualChoice === opt.key;
+                          return (
+                            <Pressable
+                              key={opt.key}
+                              onPress={() => setDualChoice(opt.key)}
+                              style={[
+                                styles.dualChoiceBtn,
+                                {
+                                  backgroundColor: active
+                                    ? colors.accent
+                                    : colors.inputBg,
+                                  borderColor: active
+                                    ? colors.accent
+                                    : colors.border,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: '800',
+                                  color: active ? '#fff' : colors.textMuted,
+                                }}
+                              >
+                                {opt.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
+
                   {/* Bloco exclusivo: Última Troca */}
                   <Text style={[styles.fieldSectionTitle, { color: colors.accent }]}>
                     Registro da Troca / Serviço
@@ -1470,47 +2047,182 @@ export default function MaintenanceScreen() {
                     />
                   </View>
 
-                  <View style={styles.twoCol}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
-                        Valor da peça / serviço (R$)
+                  {/* Valores separados: Peça + Mão de Obra */}
+                  {editingDual && dualChoice === 'both' ? (
+                    <View style={{ gap: 8, marginBottom: 4 }}>
+                      <Text style={[styles.fieldLabel, { color: colors.accent, marginBottom: 0 }]}>
+                        Valores do Dianteiro
                       </Text>
-                      <TextInput
-                        style={[
-                          styles.modalInput,
-                          {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text,
-                          },
-                        ]}
-                        placeholder="Ex: 250,00"
-                        placeholderTextColor={colors.textSubtle}
-                        keyboardType="decimal-pad"
-                        value={costInput}
-                        onChangeText={setCostInput}
-                      />
-                    </View>
-                    <View style={{ flex: 1.4 }}>
-                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
-                        Marca / Observação
+                      <View style={styles.twoCol}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                            Peça Dianteiro (R$)
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.modalInput,
+                              {
+                                backgroundColor: colors.inputBg,
+                                borderColor: colors.border,
+                                color: colors.text,
+                              },
+                            ]}
+                            placeholder="Ex: 320,00"
+                            placeholderTextColor={colors.textSubtle}
+                            keyboardType="decimal-pad"
+                            value={partCostInput}
+                            onChangeText={setPartCostInput}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                            Mão de obra (R$)
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.modalInput,
+                              {
+                                backgroundColor: colors.inputBg,
+                                borderColor: colors.border,
+                                color: colors.text,
+                              },
+                            ]}
+                            placeholder="Ex: 50,00"
+                            placeholderTextColor={colors.textSubtle}
+                            keyboardType="decimal-pad"
+                            value={laborCostInput}
+                            onChangeText={setLaborCostInput}
+                          />
+                        </View>
+                      </View>
+
+                      <Text style={[styles.fieldLabel, { color: colors.accent, marginBottom: 0 }]}>
+                        Valores do Traseiro
                       </Text>
-                      <TextInput
-                        style={[
-                          styles.modalInput,
-                          {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text,
-                          },
-                        ]}
-                        placeholder="Ex: Motul 5100, oficina..."
-                        placeholderTextColor={colors.textSubtle}
-                        value={noteInput}
-                        onChangeText={setNoteInput}
-                      />
+                      <View style={styles.twoCol}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                            Peça Traseiro (R$)
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.modalInput,
+                              {
+                                backgroundColor: colors.inputBg,
+                                borderColor: colors.border,
+                                color: colors.text,
+                              },
+                            ]}
+                            placeholder="Ex: 410,00"
+                            placeholderTextColor={colors.textSubtle}
+                            keyboardType="decimal-pad"
+                            value={rearPartCostInput}
+                            onChangeText={setRearPartCostInput}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                            Mão de obra (R$)
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.modalInput,
+                              {
+                                backgroundColor: colors.inputBg,
+                                borderColor: colors.border,
+                                color: colors.text,
+                              },
+                            ]}
+                            placeholder="Ex: 50,00"
+                            placeholderTextColor={colors.textSubtle}
+                            keyboardType="decimal-pad"
+                            value={rearLaborCostInput}
+                            onChangeText={setRearLaborCostInput}
+                          />
+                        </View>
+                      </View>
                     </View>
+                  ) : (
+                    <View style={styles.twoCol}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                          Valor da peça (R$)
+                        </Text>
+                        <TextInput
+                          style={[
+                            styles.modalInput,
+                            {
+                              backgroundColor: colors.inputBg,
+                              borderColor: colors.border,
+                              color: colors.text,
+                            },
+                          ]}
+                          placeholder="Ex: 200,00"
+                          placeholderTextColor={colors.textSubtle}
+                          keyboardType="decimal-pad"
+                          value={partCostInput}
+                          onChangeText={setPartCostInput}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                          Mão de obra (R$)
+                        </Text>
+                        <TextInput
+                          style={[
+                            styles.modalInput,
+                            {
+                              backgroundColor: colors.inputBg,
+                              borderColor: colors.border,
+                              color: colors.text,
+                            },
+                          ]}
+                          placeholder="Ex: 60,00"
+                          placeholderTextColor={colors.textSubtle}
+                          keyboardType="decimal-pad"
+                          value={laborCostInput}
+                          onChangeText={setLaborCostInput}
+                        />
+                      </View>
+                    </View>
+                  )}
+
+                  {/* Aviso curto sobre divisão da mão de obra */}
+                  <View
+                    style={[
+                      styles.manualNoteBox,
+                      {
+                        backgroundColor: colors.inputBg,
+                        borderColor: colors.border,
+                        marginTop: 0,
+                        marginBottom: 10,
+                      },
+                    ]}
+                  >
+                    <Info size={13} color={colors.accent} style={{ marginTop: 1 }} />
+                    <Text style={[styles.manualNoteText, { color: colors.textMuted }]}>
+                      Dica: se trocou várias peças na mesma ida à oficina, divida o
+                      valor total da mão de obra entre elas para não somar repetido.
+                    </Text>
                   </View>
+
+                  <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                    Marca / Observação
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: colors.inputBg,
+                        borderColor: colors.border,
+                        color: colors.text,
+                      },
+                    ]}
+                    placeholder="Ex: Motul 5100, oficina..."
+                    placeholderTextColor={colors.textSubtle}
+                    value={noteInput}
+                    onChangeText={setNoteInput}
+                  />
 
                   <Pressable
                     onPress={handleSaveModal}
@@ -1525,91 +2237,242 @@ export default function MaintenanceScreen() {
                     </Text>
                   </Pressable>
 
-                  {/* Histórico deste item */}
-                  {editingRecord?.history && editingRecord.history.length > 0 && (
-                    <View style={{ marginTop: 14 }}>
-                      <View
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 6,
-                          marginBottom: 8,
-                        }}
-                      >
-                        <History size={15} color={colors.textSubtle} />
-                        <Text
+                  {/* Histórico do item (ou combinado Dianteiro + Traseiro) */}
+                  {editingDual ? (
+                    combinedDualHistory.length > 0 && (
+                      <View style={{ marginTop: 14 }}>
+                        <View
                           style={{
-                            fontSize: 12,
-                            fontWeight: '800',
-                            color: colors.textMuted,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 6,
+                            marginBottom: 8,
                           }}
                         >
-                          Histórico registrado ({editingRecord.history.length})
-                        </Text>
-                      </View>
-                      {editingRecord.history.map((entry, idx) => (
-                        <View
-                          key={`hist-${idx}`}
-                          style={[
-                            styles.historyRow,
-                            {
-                              backgroundColor: colors.inputBg,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <View
-                              style={{
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: 8,
-                              }}
-                            >
-                              <Calendar size={12} color={colors.accent} />
-                              <Text
-                                style={{
-                                  fontSize: 12,
-                                  fontWeight: '700',
-                                  color: colors.text,
-                                }}
+                          <History size={15} color={colors.textSubtle} />
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: '800',
+                              color: colors.textMuted,
+                            }}
+                          >
+                            Histórico registrado ({combinedDualHistory.length})
+                          </Text>
+                        </View>
+                        {combinedDualHistory.map(
+                          ({ sideLabel, itemKey, idx, entry }) => {
+                            const hasSplit =
+                              entry.partCost != null || entry.laborCost != null;
+                            const pVal = hasSplit
+                              ? Number(entry.partCost ?? 0)
+                              : Number(entry.cost ?? 0);
+                            const lVal = hasSplit
+                              ? Number(entry.laborCost ?? 0)
+                              : 0;
+                            return (
+                              <View
+                                key={`dhist-${itemKey}-${idx}`}
+                                style={[
+                                  styles.historyRow,
+                                  {
+                                    backgroundColor: colors.inputBg,
+                                    borderColor: colors.border,
+                                  },
+                                ]}
                               >
-                                {formatBrDate(entry.date)} •{' '}
-                                {entry.km.toLocaleString('pt-BR')} km
-                              </Text>
-                              {entry.cost && entry.cost > 0 ? (
-                                <Text
+                                <View style={{ flex: 1 }}>
+                                  <View
+                                    style={{
+                                      flexDirection: 'row',
+                                      alignItems: 'center',
+                                      gap: 6,
+                                      flexWrap: 'wrap',
+                                    }}
+                                  >
+                                    <Calendar size={12} color={colors.accent} />
+                                    <Text
+                                      style={{
+                                        fontSize: 10,
+                                        fontWeight: '800',
+                                        color: colors.accent,
+                                      }}
+                                    >
+                                      [{sideLabel}]
+                                    </Text>
+                                    <Text
+                                      style={{
+                                        fontSize: 12,
+                                        fontWeight: '700',
+                                        color: colors.text,
+                                      }}
+                                    >
+                                      {formatBrDate(entry.date)} •{' '}
+                                      {entry.km.toLocaleString('pt-BR')} km
+                                    </Text>
+                                    {entry.cost && entry.cost > 0 ? (
+                                      <Text
+                                        style={{
+                                          fontSize: 11,
+                                          fontWeight: '700',
+                                          color: colors.accent,
+                                        }}
+                                      >
+                                        {formatCurrencyBr(entry.cost)}
+                                      </Text>
+                                    ) : null}
+                                  </View>
+                                  {lVal > 0 && (
+                                    <Text
+                                      style={{
+                                        fontSize: 10,
+                                        color: '#10B981',
+                                        marginTop: 2,
+                                      }}
+                                    >
+                                      Peça: {formatCurrencyBr(pVal)} • Mão de obra:{' '}
+                                      {formatCurrencyBr(lVal)}
+                                    </Text>
+                                  )}
+                                  {entry.note ? (
+                                    <Text
+                                      style={{
+                                        fontSize: 11,
+                                        color: colors.textSubtle,
+                                        marginTop: 2,
+                                      }}
+                                    >
+                                      {entry.note}
+                                    </Text>
+                                  ) : null}
+                                </View>
+                                <Pressable
+                                  onPress={() =>
+                                    handleDeleteHistoryEntry(itemKey, idx)
+                                  }
+                                  hitSlop={8}
+                                >
+                                  <Trash2 size={14} color={colors.danger} />
+                                </Pressable>
+                              </View>
+                            );
+                          }
+                        )}
+                      </View>
+                    )
+                  ) : (
+                    editingRecord?.history &&
+                    editingRecord.history.length > 0 && (
+                      <View style={{ marginTop: 14 }}>
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 6,
+                            marginBottom: 8,
+                          }}
+                        >
+                          <History size={15} color={colors.textSubtle} />
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: '800',
+                              color: colors.textMuted,
+                            }}
+                          >
+                            Histórico registrado ({editingRecord.history.length})
+                          </Text>
+                        </View>
+                        {editingRecord.history.map((entry, idx) => {
+                          const hasSplit =
+                            entry.partCost != null || entry.laborCost != null;
+                          const pVal = hasSplit
+                            ? Number(entry.partCost ?? 0)
+                            : Number(entry.cost ?? 0);
+                          const lVal = hasSplit
+                            ? Number(entry.laborCost ?? 0)
+                            : 0;
+                          return (
+                            <View
+                              key={`hist-${idx}`}
+                              style={[
+                                styles.historyRow,
+                                {
+                                  backgroundColor: colors.inputBg,
+                                  borderColor: colors.border,
+                                },
+                              ]}
+                            >
+                              <View style={{ flex: 1 }}>
+                                <View
                                   style={{
-                                    fontSize: 11,
-                                    fontWeight: '700',
-                                    color: colors.accent,
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    gap: 8,
+                                    flexWrap: 'wrap',
                                   }}
                                 >
-                                  {formatCurrencyBr(entry.cost)}
-                                </Text>
-                              ) : null}
-                            </View>
-                            {entry.note ? (
-                              <Text
-                                style={{
-                                  fontSize: 11,
-                                  color: colors.textSubtle,
-                                  marginTop: 2,
-                                }}
+                                  <Calendar size={12} color={colors.accent} />
+                                  <Text
+                                    style={{
+                                      fontSize: 12,
+                                      fontWeight: '700',
+                                      color: colors.text,
+                                    }}
+                                  >
+                                    {formatBrDate(entry.date)} •{' '}
+                                    {entry.km.toLocaleString('pt-BR')} km
+                                  </Text>
+                                  {entry.cost && entry.cost > 0 ? (
+                                    <Text
+                                      style={{
+                                        fontSize: 11,
+                                        fontWeight: '700',
+                                        color: colors.accent,
+                                      }}
+                                    >
+                                      {formatCurrencyBr(entry.cost)}
+                                    </Text>
+                                  ) : null}
+                                </View>
+                                {lVal > 0 && (
+                                  <Text
+                                    style={{
+                                      fontSize: 10,
+                                      color: '#10B981',
+                                      marginTop: 2,
+                                    }}
+                                  >
+                                    Peça: {formatCurrencyBr(pVal)} • Mão de obra:{' '}
+                                    {formatCurrencyBr(lVal)}
+                                  </Text>
+                                )}
+                                {entry.note ? (
+                                  <Text
+                                    style={{
+                                      fontSize: 11,
+                                      color: colors.textSubtle,
+                                      marginTop: 2,
+                                    }}
+                                  >
+                                    {entry.note}
+                                  </Text>
+                                ) : null}
+                              </View>
+                              <Pressable
+                                onPress={() =>
+                                  editingSpec &&
+                                  handleDeleteHistoryEntry(editingSpec.key, idx)
+                                }
+                                hitSlop={8}
                               >
-                                {entry.note}
-                              </Text>
-                            ) : null}
-                          </View>
-                          <Pressable
-                            onPress={() => handleDeleteHistoryEntry(idx)}
-                            hitSlop={8}
-                          >
-                            <Trash2 size={14} color={colors.danger} />
-                          </Pressable>
-                        </View>
-                      ))}
-                    </View>
+                                <Trash2 size={14} color={colors.danger} />
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )
                   )}
                 </>
               ) : (
@@ -1640,7 +2503,9 @@ export default function MaintenanceScreen() {
                   </View>
 
                   <Text style={[styles.fieldSectionTitle, { color: colors.accent }]}>
-                    Frequência de Troca (Reset individual por campo)
+                    {editingDual
+                      ? 'Intervalos — Dianteiro'
+                      : 'Frequência de Troca (Reset individual por campo)'}
                   </Text>
 
                   {/* Campo Intervalo KM + Reset exclusivo deste campo */}
@@ -1656,8 +2521,8 @@ export default function MaintenanceScreen() {
                       </Text>
                       <Text style={{ fontSize: 11, color: colors.textSubtle }}>
                         Referência:{' '}
-                        {editingSpec && editingSpec.defaultIntervalKm > 0
-                          ? `${editingSpec.defaultIntervalKm.toLocaleString('pt-BR')} km`
+                        {frontDefaultKm > 0
+                          ? `${frontDefaultKm.toLocaleString('pt-BR')} km`
                           : 'Sem limite de KM'}
                       </Text>
                     </View>
@@ -1684,7 +2549,7 @@ export default function MaintenanceScreen() {
                         }
                       />
                       <Pressable
-                        onPress={handleResetIntervalKm}
+                        onPress={() => handleResetIntervalKm('front')}
                         disabled={!isKmFieldDifferent}
                         style={[
                           styles.resetFieldBtn,
@@ -1726,11 +2591,9 @@ export default function MaintenanceScreen() {
                       </Text>
                       <Text style={{ fontSize: 11, color: colors.textSubtle }}>
                         Referência:{' '}
-                        {editingSpec && editingSpec.defaultIntervalMonths > 0
-                          ? `${editingSpec.defaultIntervalMonths} ${
-                              editingSpec.defaultIntervalMonths === 1
-                                ? 'mês'
-                                : 'meses'
+                        {frontDefaultMonths > 0
+                          ? `${frontDefaultMonths} ${
+                              frontDefaultMonths === 1 ? 'mês' : 'meses'
                             }`
                           : 'Sem limite de tempo'}
                       </Text>
@@ -1758,7 +2621,7 @@ export default function MaintenanceScreen() {
                         }
                       />
                       <Pressable
-                        onPress={handleResetIntervalMonths}
+                        onPress={() => handleResetIntervalMonths('front')}
                         disabled={!isMonthsFieldDifferent}
                         style={[
                           styles.resetFieldBtn,
@@ -1786,6 +2649,163 @@ export default function MaintenanceScreen() {
                       </Pressable>
                     </View>
                   </View>
+
+                  {/* Bloco Traseiro (quando for item unificado) */}
+                  {editingDual && (
+                    <>
+                      <View
+                        style={[
+                          styles.divider,
+                          { backgroundColor: colors.border },
+                        ]}
+                      />
+                      <Text style={[styles.fieldSectionTitle, { color: colors.accent }]}>
+                        Intervalos — Traseiro
+                      </Text>
+
+                      <View style={styles.intervalFieldWrap}>
+                        <View style={styles.intervalLabelRow}>
+                          <Text
+                            style={[
+                              styles.fieldLabel,
+                              { color: colors.textMuted, marginBottom: 0 },
+                            ]}
+                          >
+                            Trocar a cada (KM)
+                          </Text>
+                          <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                            Referência:{' '}
+                            {editingDual.rear.defaultIntervalKm > 0
+                              ? `${editingDual.rear.defaultIntervalKm.toLocaleString('pt-BR')} km`
+                              : 'Sem limite de KM'}
+                          </Text>
+                        </View>
+                        <View style={styles.inlineFieldRow}>
+                          <TextInput
+                            style={[
+                              styles.modalInput,
+                              {
+                                flex: 1,
+                                marginBottom: 0,
+                                backgroundColor: colors.inputBg,
+                                borderColor: isRearKmDifferent
+                                  ? colors.warning
+                                  : colors.border,
+                                color: colors.text,
+                              },
+                            ]}
+                            placeholder="0 = desativado"
+                            placeholderTextColor={colors.textSubtle}
+                            keyboardType="numeric"
+                            value={rearIntervalKmInput}
+                            onChangeText={(t) =>
+                              setRearIntervalKmInput(t.replace(/[^\d]/g, ''))
+                            }
+                          />
+                          <Pressable
+                            onPress={() => handleResetIntervalKm('rear')}
+                            disabled={!isRearKmDifferent}
+                            style={[
+                              styles.resetFieldBtn,
+                              {
+                                backgroundColor: isRearKmDifferent
+                                  ? colors.accentSoft
+                                  : colors.inputBg,
+                                borderColor: isRearKmDifferent
+                                  ? colors.accent
+                                  : colors.border,
+                                opacity: isRearKmDifferent ? 1 : 0.45,
+                              },
+                            ]}
+                          >
+                            <RotateCcw size={13} color={colors.accent} />
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: '700',
+                                color: colors.accent,
+                              }}
+                            >
+                              Resetar KM
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+
+                      <View style={styles.intervalFieldWrap}>
+                        <View style={styles.intervalLabelRow}>
+                          <Text
+                            style={[
+                              styles.fieldLabel,
+                              { color: colors.textMuted, marginBottom: 0 },
+                            ]}
+                          >
+                            Ou a cada (meses)
+                          </Text>
+                          <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                            Referência:{' '}
+                            {editingDual.rear.defaultIntervalMonths > 0
+                              ? `${editingDual.rear.defaultIntervalMonths} ${
+                                  editingDual.rear.defaultIntervalMonths === 1
+                                    ? 'mês'
+                                    : 'meses'
+                                }`
+                              : 'Sem limite de tempo'}
+                          </Text>
+                        </View>
+                        <View style={styles.inlineFieldRow}>
+                          <TextInput
+                            style={[
+                              styles.modalInput,
+                              {
+                                flex: 1,
+                                marginBottom: 0,
+                                backgroundColor: colors.inputBg,
+                                borderColor: isRearMonthsDifferent
+                                  ? colors.warning
+                                  : colors.border,
+                                color: colors.text,
+                              },
+                            ]}
+                            placeholder="0 = desativado"
+                            placeholderTextColor={colors.textSubtle}
+                            keyboardType="numeric"
+                            value={rearIntervalMonthsInput}
+                            onChangeText={(t) =>
+                              setRearIntervalMonthsInput(t.replace(/[^\d]/g, ''))
+                            }
+                          />
+                          <Pressable
+                            onPress={() => handleResetIntervalMonths('rear')}
+                            disabled={!isRearMonthsDifferent}
+                            style={[
+                              styles.resetFieldBtn,
+                              {
+                                backgroundColor: isRearMonthsDifferent
+                                  ? colors.accentSoft
+                                  : colors.inputBg,
+                                borderColor: isRearMonthsDifferent
+                                  ? colors.accent
+                                  : colors.border,
+                                opacity: isRearMonthsDifferent ? 1 : 0.45,
+                              },
+                            ]}
+                          >
+                            <RotateCcw size={13} color={colors.accent} />
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: '700',
+                                color: colors.accent,
+                              }}
+                            >
+                              Resetar Tempo
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    </>
+                  )}
 
                   <Pressable
                     onPress={handleSaveModal}
@@ -2487,6 +3507,30 @@ const styles = StyleSheet.create({
   },
   urgencyText: { fontSize: 11, fontWeight: '800' },
   itemDesc: { fontSize: 12, marginTop: 6, lineHeight: 16 },
+  dualSideBox: {
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 10,
+  },
+  dualSideTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  dualSideLabel: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  dualChoiceRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  dualChoiceBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
   progressTrack: {
     height: 7,
     borderRadius: 4,

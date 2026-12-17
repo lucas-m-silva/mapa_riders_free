@@ -61,7 +61,9 @@ export interface FuelPreferences {
 export interface MaintenanceHistoryEntry {
   date: string; // YYYY-MM-DD
   km: number;
-  cost?: number | null;
+  cost?: number | null; // total (partCost + laborCost)
+  partCost?: number | null;
+  laborCost?: number | null;
   note?: string;
 }
 

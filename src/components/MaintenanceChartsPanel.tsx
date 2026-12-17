@@ -65,6 +65,8 @@ interface FlatEvent {
   month: number; // 0..11
   km: number;
   cost: number;
+  partCost: number;
+  laborCost: number;
   note?: string;
 }
 
@@ -89,6 +91,7 @@ export function MaintenanceChartsPanel({
     specs.forEach((s) => map.set(s.key, s.title));
     map.set('tires', 'Pneus');
     map.set('bearings', 'Rolamentos / Caixa de Direção');
+    map.set('brake_fluid_rear', 'Fluido de Freio Traseiro (DOT 4)');
     return map;
   }, [specs]);
 
@@ -107,6 +110,15 @@ export function MaintenanceChartsPanel({
         ) {
           return;
         }
+        const rawTotal = Math.max(0, Number(entry.cost ?? 0));
+        const hasSplit = entry.partCost != null || entry.laborCost != null;
+        const pCost = hasSplit
+          ? Math.max(0, Number(entry.partCost ?? 0))
+          : rawTotal;
+        const lCost = hasSplit
+          ? Math.max(0, Number(entry.laborCost ?? 0))
+          : 0;
+        const effectiveTotal = hasSplit ? pCost + lCost : rawTotal;
         events.push({
           itemKey: key,
           itemTitle,
@@ -114,7 +126,9 @@ export function MaintenanceChartsPanel({
           year: parts[0],
           month: Math.max(0, Math.min(11, parts[1] - 1)),
           km: Number(entry.km ?? 0),
-          cost: Math.max(0, Number(entry.cost ?? 0)),
+          cost: effectiveTotal,
+          partCost: pCost,
+          laborCost: lCost,
           note: entry.note,
         });
       });
@@ -146,10 +160,12 @@ export function MaintenanceChartsPanel({
 
   const totals = useMemo(() => {
     const totalCost = filteredEvents.reduce((acc, e) => acc + e.cost, 0);
+    const partsCost = filteredEvents.reduce((acc, e) => acc + e.partCost, 0);
+    const laborCost = filteredEvents.reduce((acc, e) => acc + e.laborCost, 0);
     const totalCount = filteredEvents.length;
     const paidCount = filteredEvents.filter((e) => e.cost > 0).length;
     const avgCost = paidCount > 0 ? totalCost / paidCount : 0;
-    return { totalCost, totalCount, avgCost };
+    return { totalCost, partsCost, laborCost, totalCount, avgCost };
   }, [filteredEvents]);
 
   const periodHeadline = useMemo(() => {
@@ -463,6 +479,38 @@ export function MaintenanceChartsPanel({
             </View>
           </View>
 
+          {/* Separação Peças vs Mão de Obra */}
+          <View style={styles.splitCostRow}>
+            <View
+              style={[
+                styles.splitCostPill,
+                { backgroundColor: colors.inputBg, borderColor: colors.border },
+              ]}
+            >
+              <View style={[styles.splitDot, { backgroundColor: '#3B82F6' }]} />
+              <Text style={[styles.splitCostLabel, { color: colors.textSubtle }]}>
+                Peças:
+              </Text>
+              <Text style={[styles.splitCostVal, { color: colors.text }]}>
+                {formatCurrencyBr(totals.partsCost)}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.splitCostPill,
+                { backgroundColor: colors.inputBg, borderColor: colors.border },
+              ]}
+            >
+              <View style={[styles.splitDot, { backgroundColor: '#10B981' }]} />
+              <Text style={[styles.splitCostLabel, { color: colors.textSubtle }]}>
+                Mão de obra:
+              </Text>
+              <Text style={[styles.splitCostVal, { color: '#10B981' }]}>
+                {formatCurrencyBr(totals.laborCost)}
+              </Text>
+            </View>
+          </View>
+
           {filteredEvents.length === 0 ? (
             <View
               style={[
@@ -752,8 +800,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     marginTop: 10,
+    marginBottom: 8,
+  },
+  splitCostRow: {
+    flexDirection: 'row',
+    gap: 8,
     marginBottom: 10,
   },
+  splitCostPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  splitDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  splitCostLabel: { fontSize: 11, fontWeight: '600' },
+  splitCostVal: { fontSize: 12, fontWeight: '800' },
   kpiBox: {
     flex: 1,
     borderRadius: 10,
