@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Política de Privacidade — Riders Free</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #162033;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --subtle: #94a3b8;
+      --accent: #3b82f6;
+      --border: #2a374e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 24px 16px 48px;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 32px 28px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 18px;
+      margin-bottom: 24px;
+    }
+    .logo {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      background: #0f172a;
+      padding: 6px;
+      object-fit: contain;
+    }
+    h1 { margin: 0; font-size: 24px; }
+    .updated { margin: 4px 0 0; color: var(--subtle); font-size: 13px; }
+    h2 { color: #60a5fa; font-size: 18px; margin-top: 26px; margin-bottom: 8px; }
+    p, li { color: var(--muted); font-size: 15px; }
+    ul { padding-left: 20px; }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .box {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-top: 16px;
+    }
+    .footer {
+      margin-top: 32px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--subtle);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <div class="header">
+      <img src="/icon.png" alt="Logo Riders Free" class="logo" />
+      <div>
+        <h1>Política de Privacidade — Riders Free</h1>
+        <p class="updated">Última atualização: Dezembro de 2026 • Desenvolvedor: Lucas Mendes</p>
+      </div>
+    </div>
+
+    <p>
+      Esta Política de Privacidade descreve como o aplicativo <strong>Riders Free</strong>
+      (<code>com.ridersfree.mapa</code>) coleta, utiliza, armazena e protege as informações dos
+      integrantes do grupo de motociclismo, em conformidade com a Lei Geral de Proteção de Dados
+      (LGPD — Lei nº 13.709/2018) e com as diretrizes da Google Play Store.
+    </p>
+
+    <h2>1. Dados Coletados</h2>
+    <p>Para o funcionamento dos recursos do aplicativo, coletamos apenas os dados fornecidos diretamente pelo usuário ou necessários para as funcionalidades solicitadas:</p>
+    <ul>
+      <li><strong>Dados de Cadastro e Perfil:</strong> nome completo, apelido, endereço de e-mail, número de telefone/WhatsApp, classificação no grupo (Piloto ou Mochilinha) e dados da motocicleta (marca, modelo, cilindrada e ano).</li>
+      <li><strong>Fotos e Mídias:</strong> foto de perfil, foto de capa da motocicleta e fotos de viagens realizadas enviadas voluntariamente pelo usuário.</li>
+      <li><strong>Localização (GPS):</strong> acessada somente quando o usuário toca no botão de localização no mapa (em primeiro plano), para centralizar o mapa na sua posição atual ou facilitar a escolha de um destino. <strong>Não coletamos localização em segundo plano.</strong></li>
+      <li><strong>Registros de Viagens, Combustível e Manutenção:</strong> rotas cadastradas, confirmações de presença, quilometragem percorrida, consumo estimado de combustível, odômetro e histórico de manutenções da motocicleta.</li>
+      <li><strong>Identificador Técnico do Dispositivo e Uso:</strong> identificador local do dispositivo para controle de acesso e aprovação pela liderança, além de registros básicos de sessão para melhoria contínua do aplicativo.</li>
+    </ul>
+
+    <h2>2. Finalidade do Uso dos Dados</h2>
+    <ul>
+      <li>Autenticar o usuário e controlar a entrada de membros aprovados pela liderança do grupo;</li>
+      <li>Exibir o mapa interativo de rotas, viagens oficiais, pontos de parada, ranking anual de quilometragem e lista de integrantes;</li>
+      <li>Facilitar o contato entre integrantes via WhatsApp e abrir rotas diretamente no Google Maps;</li>
+      <li>Enviar notificações locais/em tempo real sobre viagens do grupo, aprovações de quilometragem, lembretes de viagem e alertas de manutenção preventiva da moto;</li>
+      <li>Calcular estimativas personalizadas de gasto com combustível e custos de manutenção da motocicleta.</li>
+    </ul>
+
+    <h2>3. Armazenamento e Compartilhamento</h2>
+    <p>
+      Os dados cadastrais e de viagens são armazenados com segurança utilizando a infraestrutura da
+      <strong>Supabase</strong> (banco de dados PostgreSQL com autenticação e políticas de segurança em nível de linha — RLS) e as imagens são hospedadas no <strong>Cloudflare R2</strong>.
+      Todas as comunicações utilizam criptografia em trânsito (HTTPS/TLS).
+    </p>
+    <p>
+      <strong>Não vendemos, alugamos nem compartilhamos seus dados com terceiros para fins publicitários.</strong>
+      O aplicativo não exibe anúncios de terceiros.
+    </p>
+
+    <h2>4. Direitos do Usuário e Exclusão de Conta</h2>
+    <p>
+      Você pode editar seus dados pessoais, foto de perfil, moto e preferências diretamente na aba
+      <strong>Ajustes</strong> do aplicativo a qualquer momento.
+    </p>
+    <div class="box">
+      <p style="margin: 0;">
+        Para solicitar a <strong>exclusão completa da sua conta e dados associados</strong>, utilize a opção
+        <strong>"Solicitar Exclusão da Conta"</strong> dentro do aplicativo em <em>Ajustes</em> ou acesse nossa página dedicada:
+        <a href="/excluir-conta.html">https://riders-free.pages.dev/excluir-conta.html</a>.
+      </p>
+    </div>
+
+    <h2>5. Público-Alvo</h2>
+    <p>
+      O Riders Free é destinado a motociclistas e participantes adultos (maiores de 18 anos).
+      Não coletamos intencionalmente dados de crianças menores de 13 anos.
+    </p>
+
+    <h2>6. Contato</h2>
+    <p>
+      Em caso de dúvidas sobre esta Política de Privacidade ou sobre o tratamento dos seus dados,
+      entre em contato com o desenvolvedor responsável pelo aplicativo através do e-mail de suporte
+      informado na página do aplicativo na Google Play Store ou diretamente com a liderança do grupo Riders Free.
+    </p>
+
+    <div class="footer">
+      Riders Free • Todos os direitos reservados • <a href="/">Abrir Aplicativo Web</a> • <a href="/excluir-conta.html">Exclusão de Conta</a>
+    </div>
+  </main>
+</body>
+</html>

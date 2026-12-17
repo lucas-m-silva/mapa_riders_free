@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -21,6 +22,7 @@ import {
   Camera,
   ChevronRight,
   Eye,
+  FileText,
   Fuel,
   Image as ImageIcon,
   LogOut,
@@ -28,6 +30,7 @@ import {
   Phone,
   RotateCcw,
   Save,
+  Shield,
   Trash2,
   User,
   X,
@@ -902,6 +905,60 @@ export default function SettingsScreen() {
           </View>
         </View>
       )}
+
+      {/* Privacidade & Exclusão de Conta (Requisito Google Play Store) */}
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={[styles.rowLeft, { marginBottom: 10 }]}>
+          <Shield size={20} color={colors.accent} />
+          <Text style={[styles.cardTitle, { color: colors.text, marginBottom: 0 }]}>
+            Privacidade &amp; Conta
+          </Text>
+        </View>
+
+        <Pressable
+          onPress={() => Linking.openURL('https://riders-free.pages.dev/privacidade.html')}
+          style={[styles.menuOption, { borderBottomColor: colors.border }]}
+        >
+          <FileText size={17} color={colors.accent} />
+          <Text style={[styles.menuOptionText, { color: colors.text, flex: 1 }]}>
+            Política de Privacidade
+          </Text>
+          <ChevronRight size={16} color={colors.textSubtle} />
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            const openDeletion = () => {
+              Linking.openURL('https://riders-free.pages.dev/excluir-conta.html');
+            };
+            if (Platform.OS === 'web') {
+              if (
+                window.confirm(
+                  'Deseja abrir a página de Solicitação de Exclusão de Conta e Dados do Riders Free?'
+                )
+              ) {
+                openDeletion();
+              }
+            } else {
+              Alert.alert(
+                'Solicitar Exclusão da Conta',
+                'Você será direcionado à página oficial de exclusão de conta e dados do Riders Free. Deseja continuar?',
+                [
+                  { text: 'Cancelar', style: 'cancel' },
+                  { text: 'Continuar', style: 'destructive', onPress: openDeletion },
+                ]
+              );
+            }
+          }}
+          style={[styles.menuOption, { borderBottomColor: 'transparent' }]}
+        >
+          <Trash2 size={17} color={colors.danger} />
+          <Text style={[styles.menuOptionText, { color: colors.danger, flex: 1 }]}>
+            Solicitar Exclusão da Conta e Dados
+          </Text>
+          <ChevronRight size={16} color={colors.textSubtle} />
+        </Pressable>
+      </View>
 
       <Pressable
         style={[styles.logoutBtn, { backgroundColor: colors.danger }]}

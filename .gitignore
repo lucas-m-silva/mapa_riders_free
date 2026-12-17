@@ -5,11 +5,15 @@ dist-web/
 web-build/
 .env
 *.jks
+*.keystore
+keystore.properties
 *.p8
 *.p12
 *.key
 *.mobileprovision
 *.orig.*
 *.apk
+*.aab
+play_store_kit/BACKUP_CHAVE_SEGURA_NAO_COMPARTILHAR/
 android/
 ios/
